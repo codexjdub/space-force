@@ -25,7 +25,7 @@ import {
   unlockOrSelectShip,
 } from '../save';
 import { SoundEngine } from '../audio';
-import { SpaceForceEngine } from '../game/engine';
+import { SpaceForceEngine, type GamepadMenuAction } from '../game/engine';
 
 type HangarTab = 'missions' | 'hangar' | 'shipyard';
 type ScreenState = 'hangar' | 'hud' | 'paused' | 'debrief';
@@ -45,6 +45,8 @@ export class SpaceForceUI {
   private lastResult: MissionResult | null = null;
   private newlyUnlockedShips: ShipId[] = [];
   private warningTimer: number | null = null;
+  private gamepadConnected = false;
+  private gamepadName = '';
 
   constructor(
     uiRoot: HTMLElement,
@@ -79,6 +81,14 @@ export class SpaceForceUI {
       onCallout: (text, sx, sy, variant = 'gold') => {
         this.spawnCallout(text, sx, sy, variant);
       },
+      onGamepadChange: (connected, name) => {
+        this.gamepadConnected = connected;
+        this.gamepadName = name;
+        this.render();
+      },
+      onGamepadMenuAction: (action) => {
+        this.handleGamepadMenuAction(action);
+      },
     });
 
     window.addEventListener('keydown', (e) => {
@@ -93,6 +103,71 @@ export class SpaceForceUI {
 
     this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
     this.render();
+  }
+
+  private handleGamepadMenuAction(action: GamepadMenuAction): void {
+    if (this.screen === 'hud') {
+      if (action === 'pause') this.togglePause(true);
+      return;
+    }
+
+    if (this.screen === 'paused') {
+      if (action === 'pause' || action === 'confirm') this.togglePause(false);
+      else if (action === 'back') this.returnToHangar('missions');
+      return;
+    }
+
+    if (this.screen === 'debrief') {
+      if (action === 'confirm' || action === 'pause') {
+        const r = this.lastResult;
+        const nextStageId = (r?.stageId ?? 1) + 1;
+        if (r?.victory && nextStageId <= STAGES.length && isStageUnlocked(this.save, nextStageId)) {
+          this.selectedStageId = nextStageId;
+          this.selectedDifficulty = 'normal';
+        }
+        this.launchMission();
+      } else if (action === 'back') {
+        this.returnToHangar('hangar');
+      }
+      return;
+    }
+
+    // Hangar navigation with controller
+    const tabs: HangarTab[] = ['missions', 'hangar', 'shipyard'];
+    if (action === 'prevTab' || action === 'nextTab') {
+      this.audio.playUiClick();
+      const idx = tabs.indexOf(this.activeTab);
+      const next = (idx + (action === 'nextTab' ? 1 : tabs.length - 1)) % tabs.length;
+      this.activeTab = tabs[next];
+      this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+      this.renderHangar();
+    } else if (action === 'confirm' || action === 'pause') {
+      this.launchMission();
+    } else if (action === 'navUp' || action === 'navDown') {
+      const delta = action === 'navDown' ? 1 : -1;
+      if (this.activeTab === 'missions') {
+        const nextId = Math.max(1, Math.min(STAGES.length, this.selectedStageId + delta));
+        if (nextId !== this.selectedStageId) {
+          this.audio.playUiClick();
+          this.selectedStageId = nextId;
+          if (!isDifficultyUnlocked(this.save, nextId, this.selectedDifficulty)) {
+            this.selectedDifficulty = 'normal';
+          }
+          this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+          this.renderHangar();
+        }
+      } else if (this.activeTab === 'shipyard') {
+        const idx = SHIPS.findIndex((s) => s.id === this.save.selectedShip);
+        const nextIdx = (idx + delta + SHIPS.length) % SHIPS.length;
+        const targetShip = SHIPS[nextIdx];
+        this.audio.playUiClick();
+        if (this.save.unlockedShips.includes(targetShip.id)) {
+          unlockOrSelectShip(this.save, targetShip.id);
+          this.renderHangar();
+        }
+        this.engine.setHangarPreview(targetShip.id, this.selectedStageId);
+      }
+    }
   }
 
   private spawnCallout(text: string, x: number, y: number, variant: string): void {
@@ -191,6 +266,11 @@ export class SpaceForceUI {
           </div>
 
           <div class="topbar-stats">
+            ${
+              this.gamepadConnected
+                ? `<div class="stat-chip gamepad-chip" title="Controller Connected"><span class="pad-dot"></span><span>${this.gamepadName || 'GAMEPAD'}</span></div>`
+                : ''
+            }
             <div class="stat-chip" title="Collected Stars">
               <span>★</span>
               <span class="star-val">${this.save.stars.toLocaleString()}</span>
@@ -219,11 +299,23 @@ export class SpaceForceUI {
               Hull ${stats.maxHp} · ${stats.mainBarrels}x Plasma · Shield ${stats.shieldCharges} · Laser ${stats.laserCharges} · Bomb ${stats.bombCharges}
             </div>
             <div class="controls-hint-row">
-              <span><span class="keycap">MOUSE</span> or <span class="keycap">WASD</span> Fly</span>
-              <span><span class="keycap">1</span> Shield</span>
-              <span><span class="keycap">2</span> Laser</span>
-              <span><span class="keycap">3</span> Bomb</span>
-              <span><span class="keycap">P</span> Pause</span>
+              ${
+                this.gamepadConnected
+                  ? `
+                    <span><span class="keycap">L-STICK</span> Fly</span>
+                    <span><span class="keycap">LB/A</span> Shield</span>
+                    <span><span class="keycap">RB/X</span> Laser</span>
+                    <span><span class="keycap">RT/B</span> Bomb</span>
+                    <span><span class="keycap">START</span> Pause</span>
+                  `
+                  : `
+                    <span><span class="keycap">MOUSE</span> / <span class="keycap">WASD</span> / <span class="keycap">PAD</span> Fly</span>
+                    <span><span class="keycap">1</span> Shield</span>
+                    <span><span class="keycap">2</span> Laser</span>
+                    <span><span class="keycap">3</span> Bomb</span>
+                    <span><span class="keycap">P</span> Pause</span>
+                  `
+              }
             </div>
           </section>
 
@@ -540,8 +632,8 @@ export class SpaceForceUI {
 
         <div class="hud-bottom">
           <div class="powerup-bar">
-            <button class="powerup-btn" id="btn-ability-shield" title="Energy Shield (1 or Q)">
-              <span class="powerup-key">1</span>
+            <button class="powerup-btn" id="btn-ability-shield" title="Energy Shield (1 / Q / LB / A)">
+              <span class="powerup-key">${this.gamepadConnected ? 'LB' : '1'}</span>
               <span class="powerup-count" id="count-shield">1</span>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
                 <path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/>
@@ -550,8 +642,8 @@ export class SpaceForceUI {
               <div class="powerup-active-bar" id="bar-shield" style="width: 0%"></div>
             </button>
 
-            <button class="powerup-btn" id="btn-ability-laser" title="Orbital Laser (2 or E)">
-              <span class="powerup-key">2</span>
+            <button class="powerup-btn" id="btn-ability-laser" title="Orbital Laser (2 / E / RB / X)">
+              <span class="powerup-key">${this.gamepadConnected ? 'RB' : '2'}</span>
               <span class="powerup-count" id="count-laser">1</span>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2">
                 <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>
@@ -560,8 +652,8 @@ export class SpaceForceUI {
               <div class="powerup-active-bar" id="bar-laser" style="width: 0%"></div>
             </button>
 
-            <button class="powerup-btn" id="btn-ability-bomb" title="Mega Bomb (3 or R)">
-              <span class="powerup-key">3</span>
+            <button class="powerup-btn" id="btn-ability-bomb" title="Mega Bomb (3 / R / RT / B)">
+              <span class="powerup-key">${this.gamepadConnected ? 'RT' : '3'}</span>
               <span class="powerup-count" id="count-bomb">1</span>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2">
                 <circle cx="12" cy="13" r="7"/>

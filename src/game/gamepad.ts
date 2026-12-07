@@ -1,0 +1,385 @@
+export interface GamepadFrameState {
+  connected: boolean;
+  controllerName: string;
+  moveX: number;
+  moveZ: number;
+  shieldPressed: boolean;
+  laserPressed: boolean;
+  bombPressed: boolean;
+  pausePressed: boolean;
+  confirmPressed: boolean;
+  backPressed: boolean;
+  prevTabPressed: boolean;
+  nextTabPressed: boolean;
+  navUpPressed: boolean;
+  navDownPressed: boolean;
+  anyInput: boolean;
+}
+
+interface ButtonSnapshot {
+  shield: boolean;
+  laser: boolean;
+  bomb: boolean;
+  pause: boolean;
+  confirm: boolean;
+  back: boolean;
+  prevTab: boolean;
+  nextTab: boolean;
+  navUp: boolean;
+  navDown: boolean;
+}
+
+const DEADZONE = 0.15;
+
+function applyRadialDeadzone(rawX: number, rawY: number): { x: number; y: number } {
+  const mag = Math.hypot(rawX, rawY);
+  if (mag < DEADZONE) return { x: 0, y: 0 };
+  const clamped = Math.min(1, mag);
+  const scaled = (clamped - DEADZONE) / (1 - DEADZONE);
+  const curved = Math.pow(scaled, 1.2);
+  return {
+    x: (rawX / mag) * curved,
+    y: (rawY / mag) * curved,
+  };
+}
+
+function isBtnDown(gp: Gamepad, idx: number, threshold = 0.35): boolean {
+  const b = gp.buttons[idx];
+  if (!b) return false;
+  return b.pressed || b.value >= threshold;
+}
+
+/**
+ * Decodes standard Linux/Windows D-Input POV Hat axis values (usually axis 9).
+ * Centered hat reports > 1.2 (typically 3.2857) or NaN; active directions lie in [-1, 1].
+ */
+function decodePovHat(val: number | undefined): { x: number; y: number } {
+  if (val === undefined || !Number.isFinite(val) || Math.abs(val) > 1.15) {
+    return { x: 0, y: 0 };
+  }
+  // Standard 8-way hat mapping: -1=N, -0.71=NE, -0.43=E, -0.14=SE, 0.14=S, 0.43=SW, 0.71=W, 1.0=NW
+  const dir = Math.round(((val + 1) / 2) * 7);
+  const table: [number, number][] = [
+    [0, -1],   // 0: Up
+    [1, -1],   // 1: Up-Right
+    [1, 0],    // 2: Right
+    [1, 1],    // 3: Down-Right
+    [0, 1],    // 4: Down
+    [-1, 1],   // 5: Down-Left
+    [-1, 0],   // 6: Left
+    [-1, -1],  // 7: Up-Left
+  ];
+  const [x, y] = table[Math.max(0, Math.min(7, dir))];
+  return { x, y };
+}
+
+function formatControllerName(id: string): string {
+  const lower = id.toLowerCase();
+  if (lower.includes('8bitdo') || lower.includes('2dc8')) {
+    if (lower.includes('ultimate')) return '8BitDo Ultimate';
+    return '8BitDo Controller';
+  }
+  if (lower.includes('xbox') || lower.includes('xinput') || lower.includes('045e')) return 'Xbox Controller';
+  if (lower.includes('dualsense') || lower.includes('054c')) return 'PlayStation Pad';
+  if (lower.includes('pro controller') || lower.includes('057e')) return 'Switch Pro Pad';
+  const cleaned = id.replace(/\s*\([^)]*\)\s*/g, '').trim();
+  return cleaned.length > 0 ? cleaned.slice(0, 20) : 'Gamepad';
+}
+
+export class GamepadManager {
+  private activeIndex: number | null = null;
+  private connected = false;
+  private controllerName = '';
+  private prev: ButtonSnapshot = {
+    shield: false,
+    laser: false,
+    bomb: false,
+    pause: false,
+    confirm: false,
+    back: false,
+    prevTab: false,
+    nextTab: false,
+    navUp: false,
+    navDown: false,
+  };
+  private axisBaseline = new Map<number, number[]>();
+  private onConnectionChange?: (connected: boolean, name: string) => void;
+
+  constructor(onConnectionChange?: (connected: boolean, name: string) => void) {
+    this.onConnectionChange = onConnectionChange;
+    window.addEventListener('gamepadconnected', this.handleConnect);
+    window.addEventListener('gamepaddisconnected', this.handleDisconnect);
+  }
+
+  private readonly handleConnect = (e: GamepadEvent): void => {
+    this.activeIndex = e.gamepad.index;
+    this.recordBaseline(e.gamepad);
+    this.setConnectionState(true, formatControllerName(e.gamepad.id));
+  };
+
+  private readonly handleDisconnect = (e: GamepadEvent): void => {
+    this.axisBaseline.delete(e.gamepad.index);
+    if (this.activeIndex === e.gamepad.index) {
+      this.activeIndex = null;
+    }
+    const next = this.pickActiveGamepad();
+    if (next) {
+      this.activeIndex = next.index;
+      this.setConnectionState(true, formatControllerName(next.id));
+    } else {
+      this.setConnectionState(false, '');
+    }
+  };
+
+  private setConnectionState(connected: boolean, name: string): void {
+    if (this.connected !== connected || this.controllerName !== name) {
+      this.connected = connected;
+      this.controllerName = name;
+      this.onConnectionChange?.(connected, name);
+    }
+  }
+
+  private recordBaseline(gp: Gamepad): void {
+    if (!this.axisBaseline.has(gp.index)) {
+      this.axisBaseline.set(gp.index, Array.from(gp.axes));
+    }
+  }
+
+  private getConnectedGamepads(): Gamepad[] {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return [];
+    const list = navigator.getGamepads();
+    const result: Gamepad[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const gp = list[i];
+      if (gp && gp.connected && (gp.axes.length >= 2 || gp.buttons.length >= 4)) {
+        result.push(gp);
+      }
+    }
+    return result;
+  }
+
+  private hasActivity(gp: Gamepad): boolean {
+    if (Math.hypot(gp.axes[0] ?? 0, gp.axes[1] ?? 0) > 0.25) return true;
+    for (let i = 0; i < gp.buttons.length; i++) {
+      if (gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45) return true;
+    }
+    return false;
+  }
+
+  private pickActiveGamepad(): Gamepad | null {
+    const pads = this.getConnectedGamepads();
+    if (pads.length === 0) return null;
+
+    // Switch immediately to whichever pad is actively receiving input (handles multi-slot 2.4GHz dongles)
+    for (const gp of pads) {
+      if (this.hasActivity(gp)) {
+        this.activeIndex = gp.index;
+        this.recordBaseline(gp);
+        return gp;
+      }
+    }
+
+    if (this.activeIndex !== null) {
+      const existing = pads.find((p) => p.index === this.activeIndex);
+      if (existing) {
+        this.recordBaseline(existing);
+        return existing;
+      }
+    }
+
+    this.activeIndex = pads[0].index;
+    this.recordBaseline(pads[0]);
+    return pads[0];
+  }
+
+  public isConnected(): boolean {
+    return this.connected;
+  }
+
+  public getControllerName(): string {
+    return this.controllerName;
+  }
+
+  public rumble(durationMs: number, strong = 0.5, weak = 0.35): void {
+    const gp = this.pickActiveGamepad();
+    if (!gp) return;
+    try {
+      const actuator = (gp as Gamepad & {
+        vibrationActuator?: {
+          playEffect?: (
+            type: string,
+            params: {
+              startDelay?: number;
+              duration: number;
+              weakMagnitude: number;
+              strongMagnitude: number;
+            }
+          ) => Promise<void>;
+        };
+        hapticActuators?: Array<{ pulse?: (value: number, duration: number) => Promise<boolean> }>;
+      });
+
+      if (actuator.vibrationActuator && typeof actuator.vibrationActuator.playEffect === 'function') {
+        void actuator.vibrationActuator.playEffect('dual-rumble', {
+          startDelay: 0,
+          duration: durationMs,
+          weakMagnitude: Math.min(1, Math.max(0, weak)),
+          strongMagnitude: Math.min(1, Math.max(0, strong)),
+        });
+      } else if (actuator.hapticActuators && typeof actuator.hapticActuators[0]?.pulse === 'function') {
+        void actuator.hapticActuators[0].pulse(Math.min(1, Math.max(strong, weak)), durationMs);
+      }
+    } catch {
+      // Ignore browsers/controllers that do not support haptics
+    }
+  }
+
+  public poll(): GamepadFrameState {
+    const gp = this.pickActiveGamepad();
+    if (!gp) {
+      if (this.connected) this.setConnectionState(false, '');
+      return {
+        connected: false,
+        controllerName: '',
+        moveX: 0,
+        moveZ: 0,
+        shieldPressed: false,
+        laserPressed: false,
+        bombPressed: false,
+        pausePressed: false,
+        confirmPressed: false,
+        backPressed: false,
+        prevTabPressed: false,
+        nextTabPressed: false,
+        navUpPressed: false,
+        navDownPressed: false,
+        anyInput: false,
+      };
+    }
+
+    if (!this.connected) {
+      this.setConnectionState(true, formatControllerName(gp.id));
+    }
+
+    // 1. Analog left stick (universal across X-Input, 8BitDo 2.4GHz, 8BitDo BT D-Input, Switch, DualSense)
+    const stick = applyRadialDeadzone(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+    let moveX = stick.x;
+    let moveZ = stick.y;
+
+    // 2. D-Pad across Standard (buttons 12-15), Linux raw axes 6/7, and D-Input POV Hat axis 9
+    let dpadX = 0;
+    let dpadY = 0;
+
+    if (gp.mapping === 'standard' || gp.buttons.length >= 16) {
+      if (isBtnDown(gp, 14, 0.5)) dpadX -= 1;
+      if (isBtnDown(gp, 15, 0.5)) dpadX += 1;
+      if (isBtnDown(gp, 12, 0.5)) dpadY -= 1;
+      if (isBtnDown(gp, 13, 0.5)) dpadY += 1;
+    }
+
+    if (dpadX === 0 && dpadY === 0 && gp.mapping !== 'standard') {
+      const base = this.axisBaseline.get(gp.index);
+      // Linux evdev D-Pad axes 6/7 (only trust if baseline rested near 0)
+      if (gp.axes.length >= 8 && base && Math.abs(base[6] ?? 0) < 0.25 && Math.abs(base[7] ?? 0) < 0.25) {
+        if (Math.abs(gp.axes[6]) > 0.5) dpadX = Math.sign(gp.axes[6]);
+        if (Math.abs(gp.axes[7]) > 0.5) dpadY = Math.sign(gp.axes[7]);
+      }
+      // Windows/macOS D-Input POV Hat axis 9
+      if (dpadX === 0 && dpadY === 0 && gp.axes.length >= 10) {
+        const hat = decodePovHat(gp.axes[9]);
+        dpadX = hat.x;
+        dpadY = hat.y;
+      }
+    }
+
+    if (dpadX !== 0 || dpadY !== 0) {
+      const len = Math.hypot(dpadX, dpadY) || 1;
+      moveX = dpadX / len;
+      moveZ = dpadY / len;
+    }
+
+    // 3. Button decoding for Standard (X-Input / Switch / DualSense / 8BitDo 2.4GHz) AND raw D-Input (8BitDo BT / Firefox)
+    const isStandard = gp.mapping === 'standard';
+    const is8BitDoRaw = !isStandard && (gp.id.toLowerCase().includes('8bitdo') || gp.id.toLowerCase().includes('2dc8'));
+
+    let cur: ButtonSnapshot;
+    if (isStandard) {
+      cur = {
+        shield: isBtnDown(gp, 4) || isBtnDown(gp, 0), // LB / L1 or A / Cross
+        laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),  // RB / R1 or X / Square
+        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 3), // RT / LT / B / Y
+        pause: isBtnDown(gp, 9),                      // Start / Options / Plus
+        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 9),
+        back: isBtnDown(gp, 1),
+        prevTab: isBtnDown(gp, 4),
+        nextTab: isBtnDown(gp, 5),
+        navUp: dpadY < -0.5 || stick.y < -0.65,
+        navDown: dpadY > 0.5 || stick.y > 0.65,
+      };
+    } else if (is8BitDoRaw) {
+      // 8BitDo DirectInput / Android / Bluetooth raw layout:
+      // 0:A, 1:B, 3:X, 4:Y, 6:L1, 7:R1, 8:L2, 9:R2, 10:Select, 11:Start
+      cur = {
+        shield: isBtnDown(gp, 6) || isBtnDown(gp, 0),
+        laser: isBtnDown(gp, 7) || isBtnDown(gp, 3),
+        bomb: isBtnDown(gp, 9, 0.35) || isBtnDown(gp, 8, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 4),
+        pause: isBtnDown(gp, 11),
+        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 11),
+        back: isBtnDown(gp, 1),
+        prevTab: isBtnDown(gp, 6),
+        nextTab: isBtnDown(gp, 7),
+        navUp: dpadY < -0.5 || stick.y < -0.65,
+        navDown: dpadY > 0.5 || stick.y > 0.65,
+      };
+    } else {
+      // Generic non-standard controller fallback
+      cur = {
+        shield: isBtnDown(gp, 4) || isBtnDown(gp, 0),
+        laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
+        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1),
+        pause: isBtnDown(gp, 9) || isBtnDown(gp, 11) || isBtnDown(gp, 7 + 2),
+        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 9) || isBtnDown(gp, 11),
+        back: isBtnDown(gp, 1),
+        prevTab: isBtnDown(gp, 4) || isBtnDown(gp, 6),
+        nextTab: isBtnDown(gp, 5) || isBtnDown(gp, 7),
+        navUp: dpadY < -0.5 || stick.y < -0.65,
+        navDown: dpadY > 0.5 || stick.y > 0.65,
+      };
+    }
+
+    const rising = (k: keyof ButtonSnapshot): boolean => cur[k] && !this.prev[k];
+    const state: GamepadFrameState = {
+      connected: true,
+      controllerName: this.controllerName,
+      moveX,
+      moveZ,
+      shieldPressed: rising('shield'),
+      laserPressed: rising('laser'),
+      bombPressed: rising('bomb'),
+      pausePressed: rising('pause'),
+      confirmPressed: rising('confirm'),
+      backPressed: rising('back'),
+      prevTabPressed: rising('prevTab'),
+      nextTabPressed: rising('nextTab'),
+      navUpPressed: rising('navUp'),
+      navDownPressed: rising('navDown'),
+      anyInput:
+        Math.abs(moveX) > 0.05 ||
+        Math.abs(moveZ) > 0.05 ||
+        cur.shield ||
+        cur.laser ||
+        cur.bomb ||
+        cur.pause ||
+        cur.confirm ||
+        cur.back,
+    };
+
+    this.prev = cur;
+    return state;
+  }
+
+  public dispose(): void {
+    window.removeEventListener('gamepadconnected', this.handleConnect);
+    window.removeEventListener('gamepaddisconnected', this.handleDisconnect);
+  }
+}

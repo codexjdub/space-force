@@ -31,6 +31,7 @@ import {
   type PlayerModelHandle,
 } from './models';
 import { buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
+import { GamepadManager, type GamepadFrameState } from './gamepad';
 
 const ARENA_X = 8.4;
 const ARENA_Z_MIN = -10.5;
@@ -154,11 +155,22 @@ interface PendingSpawn {
   offsetX: number;
 }
 
+export type GamepadMenuAction =
+  | 'pause'
+  | 'confirm'
+  | 'back'
+  | 'prevTab'
+  | 'nextTab'
+  | 'navUp'
+  | 'navDown';
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onMissionEnd: (result: MissionResult) => void;
   onBossWarning: (bossName: string, bossSubtitle: string) => void;
   onCallout: (text: string, screenX: number, screenY: number, variant?: 'gold' | 'cyan' | 'green' | 'red') => void;
+  onGamepadChange?: (connected: boolean, name: string) => void;
+  onGamepadMenuAction?: (action: GamepadMenuAction) => void;
 }
 
 export class SpaceForceEngine {
@@ -171,6 +183,8 @@ export class SpaceForceEngine {
   private readonly env: SpaceEnvironment;
   private readonly audio: SoundEngine;
   private readonly callbacks: EngineCallbacks;
+  private readonly gamepad: GamepadManager;
+  private gamepadState: GamepadFrameState | null = null;
 
   private readonly worldGroup = new THREE.Group();
   private readonly flashLight: THREE.PointLight;
@@ -277,6 +291,9 @@ export class SpaceForceEngine {
     this.audio = audio;
     this.callbacks = callbacks;
     this.controlMode = save.controlMode;
+    this.gamepad = new GamepadManager((connected, name) => {
+      this.callbacks.onGamepadChange?.(connected, name);
+    });
 
     // Renderer setup
     this.renderer = new THREE.WebGLRenderer({
@@ -492,6 +509,7 @@ export class SpaceForceEngine {
     if (this.mode !== 'playing' || this.bombCharges <= 0) return false;
     this.bombCharges--;
     this.audio.playMegaBomb();
+    this.gamepad.rumble(320, 0.9, 0.65);
     this.screenShake = Math.max(this.screenShake, 0.85);
     this.flashLight.color.setHex(0x38bdf8);
     this.flashLight.intensity = 18;
@@ -646,6 +664,8 @@ export class SpaceForceEngine {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
+    this.pollGamepad();
+
     if (this.mode === 'hangar') {
       this.updateHangar(dt);
     } else if (this.mode === 'playing') {
@@ -657,6 +677,33 @@ export class SpaceForceEngine {
 
     this.composer.render();
   };
+
+  private pollGamepad(): void {
+    const gp = this.gamepad.poll();
+    this.gamepadState = gp;
+    if (!gp.connected) return;
+    if (gp.anyInput) {
+      this.audio.unlock();
+    }
+
+    if (this.mode === 'playing') {
+      if (Math.abs(gp.moveX) > 0.01 || Math.abs(gp.moveZ) > 0.01) {
+        this.usePointerControl = false;
+      }
+      if (gp.shieldPressed) this.activateShield();
+      if (gp.laserPressed) this.activateLaser();
+      if (gp.bombPressed) this.activateMegaBomb();
+      if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
+    } else {
+      if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
+      else if (gp.confirmPressed) this.callbacks.onGamepadMenuAction?.('confirm');
+      else if (gp.backPressed) this.callbacks.onGamepadMenuAction?.('back');
+      else if (gp.prevTabPressed) this.callbacks.onGamepadMenuAction?.('prevTab');
+      else if (gp.nextTabPressed) this.callbacks.onGamepadMenuAction?.('nextTab');
+      else if (gp.navUpPressed) this.callbacks.onGamepadMenuAction?.('navUp');
+      else if (gp.navDownPressed) this.callbacks.onGamepadMenuAction?.('navDown');
+    }
+  }
 
   private updateHangar(dt: number): void {
     this.hangarTime += dt;
@@ -745,6 +792,10 @@ export class SpaceForceEngine {
     if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
     if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
 
+    // Gamepad analog / D-Pad input
+    const gx = this.gamepadState?.moveX ?? 0;
+    const gz = this.gamepadState?.moveZ ?? 0;
+
     const prevX = this.playerX;
     const prevZ = this.playerZ;
 
@@ -752,6 +803,9 @@ export class SpaceForceEngine {
       const len = Math.hypot(kx, kz);
       this.playerX += (kx / len) * this.stats.speed * dt;
       this.playerZ += (kz / len) * this.stats.speed * dt;
+    } else if (gx !== 0 || gz !== 0) {
+      this.playerX += gx * this.stats.speed * dt;
+      this.playerZ += gz * this.stats.speed * dt;
     } else if (this.usePointerControl && this.pointerActive) {
       const followRate = Math.min(1, dt * 15);
       this.playerX += (this.pointerWorldX - this.playerX) * followRate;
@@ -1625,6 +1679,7 @@ export class SpaceForceEngine {
     if (this.missionEnding || this.invulnTimer > 0) return;
     if (this.shieldTimer > 0) {
       this.audio.playPlayerHit(true);
+      this.gamepad.rumble(75, 0.2, 0.35);
       this.screenShake = Math.max(this.screenShake, 0.16);
       return;
     }
@@ -1634,12 +1689,14 @@ export class SpaceForceEngine {
     this.invulnTimer = 0.65;
     this.screenShake = Math.max(this.screenShake, 0.55);
     this.audio.playPlayerHit(false);
+    this.gamepad.rumble(180, 0.7, 0.45);
     this.spawnSpark(this.playerX, this.playerZ, 0xef4444, 8);
     this.emitHud();
 
     if (this.hp <= 0) {
       this.spawnExplosion(this.playerX, this.playerZ, 0x38bdf8, 2.2, true);
       this.audio.playExplosion('boss');
+      this.gamepad.rumble(420, 1.0, 0.8);
       this.playerModel.group.visible = false;
       this.finishMission(false);
     }
@@ -2043,6 +2100,7 @@ export class SpaceForceEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    this.gamepad.dispose();
     this.renderer.dispose();
   }
 }

@@ -16,9 +16,11 @@ A 3D vertical-scrolling arcade space shoot 'em up built with **Three.js**, **Typ
 
 ## Controls
 
-- **Steer:** Mouse (**Follow** or **Click & Drag** toggleable) or **WASD / Arrow Keys** (auto-fire enabled)
-- **Active Abilities:** `1` / `Q` (Energy Shield), `2` / `E` (Orbital Laser), `3` / `R` (Mega Bomb)
-- **Pause:** `P` or `Esc`
+- **Steer:** Mouse (**Follow** or **Click & Drag** toggleable), **WASD / Arrow Keys**, or **Gamepad Left Stick / D-Pad** (auto-fire enabled)
+- **Active Abilities:**
+  - Keyboard: `1` / `Q` (Energy Shield), `2` / `E` (Orbital Laser), `3` / `R` (Mega Bomb)
+  - Controller (8BitDo Ultimate 2 Wireless, Xbox, PlayStation, Switch Pro): `LB` / `A` (Energy Shield), `RB` / `X` (Orbital Laser), `RT` / `LT` / `B` (Mega Bomb)
+- **Pause & Menus:** `P` / `Esc` or `Start` / `Options` (use `LB` / `RB` and `D-Pad` to navigate Hangar tabs, `A` to launch/resume/retry)
 
 ## Local Development
 
