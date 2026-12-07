@@ -138,6 +138,8 @@ export class CanvasArcadeEngine implements IGameEngine {
   private wingFireTimer = 0;
   private missileTimer = 0;
   private overdriveTimer = 0;
+  private muzzleFlash = 0;
+  private playerTrail: Array<{ x: number; z: number }> = [];
 
   // Active abilities
   private shieldCharges = 1;
@@ -396,6 +398,8 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.pickups = [];
     this.particles = [];
     this.pendingSpawns = [];
+    this.playerTrail = [];
+    this.muzzleFlash = 0;
     this.flashAlpha = 0;
   }
 
@@ -585,6 +589,10 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.playerZ = Math.max(ARENA_Z_MIN, Math.min(ARENA_Z_MAX, this.playerZ));
     this.playerVx = (this.playerX - prevX) / dt;
     this.playerVz = (this.playerZ - prevZ) / dt;
+    if (this.muzzleFlash > 0) this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 9);
+
+    this.playerTrail.unshift({ x: this.playerX, z: this.playerZ });
+    if (this.playerTrail.length > 14) this.playerTrail.pop();
 
     if (this.laserTimer > 0) {
       this.applyLaserDamage(dt);
@@ -674,6 +682,7 @@ export class CanvasArcadeEngine implements IGameEngine {
         life: 3.5,
       });
     }
+    this.muzzleFlash = 1.0;
     this.audio.playPlayerShot(this.overdriveTimer > 0);
   }
 
@@ -1421,23 +1430,58 @@ export class CanvasArcadeEngine implements IGameEngine {
   }
 
   private spawnExplosion(x: number, z: number, color: string, scale: number): void {
-    for (let i = 0; i < 6; i++) {
+    // Rich clustered fireball puffs
+    const puffs = Math.max(7, Math.round(7 * scale));
+    for (let i = 0; i < puffs; i++) {
+      const a = (i / puffs) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
+      const spd = (0.9 + Math.random() * 4.4) * scale;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 0.5 * scale,
+        z: z + (Math.random() - 0.5) * 0.5 * scale,
+        vx: Math.cos(a) * spd,
+        vz: Math.sin(a) * spd,
+        life: 0.34 + Math.random() * 0.26,
+        maxLife: 0.6,
+        size: scale * (0.7 + Math.random() * 0.55),
+        color: i < 2 ? '#fef08a' : color,
+        kind: 'explosion',
+      });
+    }
+    // Tumbling metallic / neon hull shards
+    const shards = Math.max(5, Math.round(6 * scale));
+    for (let i = 0; i < shards; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (1.5 + Math.random() * 4.2) * scale;
+      const spd = (3.2 + Math.random() * 6.8) * scale;
       this.particles.push({
         x,
         z,
         vx: Math.cos(a) * spd,
         vz: Math.sin(a) * spd,
-        life: 0.32 + Math.random() * 0.22,
-        maxLife: 0.54,
-        size: scale * (0.65 + Math.random() * 0.5),
-        color: i < 2 ? '#fef08a' : color,
-        kind: 'explosion',
+        life: 0.42 + Math.random() * 0.32,
+        maxLife: 0.74,
+        size: 0.4 + Math.random() * 0.45 * scale,
+        color: i % 2 === 0 ? color : '#cbd5e1',
+        kind: 'debris',
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
       });
     }
-    this.spawnRing(x, z, color, scale * 1.15);
-    this.spawnSparks(x, z, '#fef08a', Math.round(7 * scale));
+    // Lingering smoke puffs
+    for (let i = 0; i < 3; i++) {
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 0.7 * scale,
+        z: z + (Math.random() - 0.5) * 0.7 * scale,
+        vx: (Math.random() - 0.5) * 1.4,
+        vz: 1.6 + Math.random() * 1.2,
+        life: 0.55 + Math.random() * 0.3,
+        maxLife: 0.85,
+        size: scale * (0.85 + Math.random() * 0.45),
+        color: '#334155',
+        kind: 'smoke',
+      });
+    }
+    this.spawnRing(x, z, color, scale * 1.25);
+    this.spawnSparks(x, z, '#fef08a', Math.round(9 * scale));
   }
 
   private spawnRing(x: number, z: number, color: string, size: number): void {
@@ -1482,6 +1526,9 @@ export class CanvasArcadeEngine implements IGameEngine {
       }
       pt.x += pt.vx * dt;
       pt.z += pt.vz * dt;
+      if (pt.rot !== undefined && pt.vrot !== undefined) {
+        pt.rot += pt.vrot * dt;
+      }
     }
   }
 
@@ -1622,6 +1669,8 @@ export class CanvasArcadeEngine implements IGameEngine {
       playerVx: this.playerVx,
       playerVz: this.playerVz,
       playerVisible,
+      playerTrail: this.playerTrail,
+      muzzleFlash: this.muzzleFlash,
       shieldRatio: this.shieldTimer > 0 ? this.shieldTimer / Math.max(0.1, this.stats.shieldDuration) : 0,
       laserActive: this.laserTimer > 0,
       overdriveActive: this.overdriveTimer > 0,

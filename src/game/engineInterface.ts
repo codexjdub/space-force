@@ -93,9 +93,11 @@ export interface CanvasParticleView {
   maxLife: number;
   size: number;
   color: string;
-  kind: 'explosion' | 'spark' | 'ring' | 'arc';
+  kind: 'explosion' | 'spark' | 'ring' | 'arc' | 'debris' | 'smoke';
   endX?: number;
   endZ?: number;
+  rot?: number;
+  vrot?: number;
 }
 
 export interface CanvasRenderState {
@@ -109,6 +111,8 @@ export interface CanvasRenderState {
   playerVx: number;
   playerVz: number;
   playerVisible: boolean;
+  playerTrail: Array<{ x: number; z: number }>;
+  muzzleFlash: number;
   shieldRatio: number;
   laserActive: boolean;
   overdriveActive: boolean;
