@@ -13,6 +13,8 @@ export interface GamepadFrameState {
   nextTabPressed: boolean;
   navUpPressed: boolean;
   navDownPressed: boolean;
+  navLeftPressed: boolean;
+  navRightPressed: boolean;
   anyInput: boolean;
 }
 
@@ -27,6 +29,8 @@ interface ButtonSnapshot {
   nextTab: boolean;
   navUp: boolean;
   navDown: boolean;
+  navLeft: boolean;
+  navRight: boolean;
 }
 
 const DEADZONE = 0.15;
@@ -101,7 +105,10 @@ export class GamepadManager {
     nextTab: false,
     navUp: false,
     navDown: false,
+    navLeft: false,
+    navRight: false,
   };
+  private navNextFire = new Map<'navUp' | 'navDown' | 'navLeft' | 'navRight', number>();
   private axisBaseline = new Map<number, number[]>();
   private onConnectionChange?: (connected: boolean, name: string) => void;
 
@@ -170,7 +177,6 @@ export class GamepadManager {
     const pads = this.getConnectedGamepads();
     if (pads.length === 0) return null;
 
-    // Switch immediately to whichever pad is actively receiving input (handles multi-slot 2.4GHz dongles)
     for (const gp of pads) {
       if (this.hasActivity(gp)) {
         this.activeIndex = gp.index;
@@ -204,7 +210,7 @@ export class GamepadManager {
     const gp = this.pickActiveGamepad();
     if (!gp) return;
     try {
-      const actuator = (gp as Gamepad & {
+      const actuator = gp as Gamepad & {
         vibrationActuator?: {
           playEffect?: (
             type: string,
@@ -217,7 +223,7 @@ export class GamepadManager {
           ) => Promise<void>;
         };
         hapticActuators?: Array<{ pulse?: (value: number, duration: number) => Promise<boolean> }>;
-      });
+      };
 
       if (actuator.vibrationActuator && typeof actuator.vibrationActuator.playEffect === 'function') {
         void actuator.vibrationActuator.playEffect('dual-rumble', {
@@ -232,6 +238,23 @@ export class GamepadManager {
     } catch {
       // Ignore browsers/controllers that do not support haptics
     }
+  }
+
+  private checkNavRepeat(dir: 'navUp' | 'navDown' | 'navLeft' | 'navRight', held: boolean, now: number): boolean {
+    if (!held) {
+      this.navNextFire.delete(dir);
+      return false;
+    }
+    if (!this.prev[dir]) {
+      this.navNextFire.set(dir, now + 310);
+      return true;
+    }
+    const nextAt = this.navNextFire.get(dir) ?? now + 310;
+    if (now >= nextAt) {
+      this.navNextFire.set(dir, now + 135);
+      return true;
+    }
+    return false;
   }
 
   public poll(): GamepadFrameState {
@@ -253,6 +276,8 @@ export class GamepadManager {
         nextTabPressed: false,
         navUpPressed: false,
         navDownPressed: false,
+        navLeftPressed: false,
+        navRightPressed: false,
         anyInput: false,
       };
     }
@@ -261,12 +286,10 @@ export class GamepadManager {
       this.setConnectionState(true, formatControllerName(gp.id));
     }
 
-    // 1. Analog left stick (universal across X-Input, 8BitDo 2.4GHz, 8BitDo BT D-Input, Switch, DualSense)
     const stick = applyRadialDeadzone(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
     let moveX = stick.x;
     let moveZ = stick.y;
 
-    // 2. D-Pad across Standard (buttons 12-15), Linux raw axes 6/7, and D-Input POV Hat axis 9
     let dpadX = 0;
     let dpadY = 0;
 
@@ -279,12 +302,10 @@ export class GamepadManager {
 
     if (dpadX === 0 && dpadY === 0 && gp.mapping !== 'standard') {
       const base = this.axisBaseline.get(gp.index);
-      // Linux evdev D-Pad axes 6/7 (only trust if baseline rested near 0)
       if (gp.axes.length >= 8 && base && Math.abs(base[6] ?? 0) < 0.25 && Math.abs(base[7] ?? 0) < 0.25) {
         if (Math.abs(gp.axes[6]) > 0.5) dpadX = Math.sign(gp.axes[6]);
         if (Math.abs(gp.axes[7]) > 0.5) dpadY = Math.sign(gp.axes[7]);
       }
-      // Windows/macOS D-Input POV Hat axis 9
       if (dpadX === 0 && dpadY === 0 && gp.axes.length >= 10) {
         const hat = decodePovHat(gp.axes[9]);
         dpadX = hat.x;
@@ -298,55 +319,63 @@ export class GamepadManager {
       moveZ = dpadY / len;
     }
 
-    // 3. Button decoding for Standard (X-Input / Switch / DualSense / 8BitDo 2.4GHz) AND raw D-Input (8BitDo BT / Firefox)
+    const navUp = dpadY < -0.5 || (Math.abs(stick.y) > Math.abs(stick.x) && stick.y < -0.62);
+    const navDown = dpadY > 0.5 || (Math.abs(stick.y) > Math.abs(stick.x) && stick.y > 0.62);
+    const navLeft = dpadX < -0.5 || (Math.abs(stick.x) >= Math.abs(stick.y) && stick.x < -0.62);
+    const navRight = dpadX > 0.5 || (Math.abs(stick.x) >= Math.abs(stick.y) && stick.x > 0.62);
+
     const isStandard = gp.mapping === 'standard';
     const is8BitDoRaw = !isStandard && (gp.id.toLowerCase().includes('8bitdo') || gp.id.toLowerCase().includes('2dc8'));
 
     let cur: ButtonSnapshot;
     if (isStandard) {
       cur = {
-        shield: isBtnDown(gp, 4) || isBtnDown(gp, 0), // LB / L1 or A / Cross
-        laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),  // RB / R1 or X / Square
-        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 3), // RT / LT / B / Y
-        pause: isBtnDown(gp, 9),                      // Start / Options / Plus
-        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 9),
+        shield: isBtnDown(gp, 4) || isBtnDown(gp, 0),
+        laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
+        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 3),
+        pause: isBtnDown(gp, 9),
+        confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
         prevTab: isBtnDown(gp, 4),
         nextTab: isBtnDown(gp, 5),
-        navUp: dpadY < -0.5 || stick.y < -0.65,
-        navDown: dpadY > 0.5 || stick.y > 0.65,
+        navUp,
+        navDown,
+        navLeft,
+        navRight,
       };
     } else if (is8BitDoRaw) {
-      // 8BitDo DirectInput / Android / Bluetooth raw layout:
-      // 0:A, 1:B, 3:X, 4:Y, 6:L1, 7:R1, 8:L2, 9:R2, 10:Select, 11:Start
       cur = {
         shield: isBtnDown(gp, 6) || isBtnDown(gp, 0),
         laser: isBtnDown(gp, 7) || isBtnDown(gp, 3),
         bomb: isBtnDown(gp, 9, 0.35) || isBtnDown(gp, 8, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 4),
         pause: isBtnDown(gp, 11),
-        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 11),
+        confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
         prevTab: isBtnDown(gp, 6),
         nextTab: isBtnDown(gp, 7),
-        navUp: dpadY < -0.5 || stick.y < -0.65,
-        navDown: dpadY > 0.5 || stick.y > 0.65,
+        navUp,
+        navDown,
+        navLeft,
+        navRight,
       };
     } else {
-      // Generic non-standard controller fallback
       cur = {
         shield: isBtnDown(gp, 4) || isBtnDown(gp, 0),
         laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
         bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1),
-        pause: isBtnDown(gp, 9) || isBtnDown(gp, 11) || isBtnDown(gp, 7 + 2),
-        confirm: isBtnDown(gp, 0) || isBtnDown(gp, 9) || isBtnDown(gp, 11),
+        pause: isBtnDown(gp, 9) || isBtnDown(gp, 11),
+        confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
         prevTab: isBtnDown(gp, 4) || isBtnDown(gp, 6),
         nextTab: isBtnDown(gp, 5) || isBtnDown(gp, 7),
-        navUp: dpadY < -0.5 || stick.y < -0.65,
-        navDown: dpadY > 0.5 || stick.y > 0.65,
+        navUp,
+        navDown,
+        navLeft,
+        navRight,
       };
     }
 
+    const now = performance.now();
     const rising = (k: keyof ButtonSnapshot): boolean => cur[k] && !this.prev[k];
     const state: GamepadFrameState = {
       connected: true,
@@ -361,8 +390,10 @@ export class GamepadManager {
       backPressed: rising('back'),
       prevTabPressed: rising('prevTab'),
       nextTabPressed: rising('nextTab'),
-      navUpPressed: rising('navUp'),
-      navDownPressed: rising('navDown'),
+      navUpPressed: this.checkNavRepeat('navUp', cur.navUp, now),
+      navDownPressed: this.checkNavRepeat('navDown', cur.navDown, now),
+      navLeftPressed: this.checkNavRepeat('navLeft', cur.navLeft, now),
+      navRightPressed: this.checkNavRepeat('navRight', cur.navRight, now),
       anyInput:
         Math.abs(moveX) > 0.05 ||
         Math.abs(moveZ) > 0.05 ||

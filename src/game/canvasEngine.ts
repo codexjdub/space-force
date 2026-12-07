@@ -526,6 +526,8 @@ export class CanvasArcadeEngine implements IGameEngine {
       else if (gp.nextTabPressed) this.callbacks.onGamepadMenuAction?.('nextTab');
       else if (gp.navUpPressed) this.callbacks.onGamepadMenuAction?.('navUp');
       else if (gp.navDownPressed) this.callbacks.onGamepadMenuAction?.('navDown');
+      else if (gp.navLeftPressed) this.callbacks.onGamepadMenuAction?.('navLeft');
+      else if (gp.navRightPressed) this.callbacks.onGamepadMenuAction?.('navRight');
     }
   }
 

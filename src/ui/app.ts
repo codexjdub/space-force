@@ -69,6 +69,13 @@ export class SpaceForceUI {
 
     this.mountEngine(this.save.visualStyle, false);
 
+    this.uiRoot.addEventListener('pointerdown', () => {
+      if (this.padNavActive) {
+        this.padNavActive = false;
+        this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
         if (this.screen === 'hud') {
@@ -94,6 +101,10 @@ export class SpaceForceUI {
         this.lastResult = result;
         this.newlyUnlockedShips = checkMedalShipUnlocks(this.save);
         this.screen = 'debrief';
+        if (this.gamepadConnected) {
+          this.padNavActive = true;
+          this.padFocusKey = null;
+        }
         this.render();
       },
       onBossWarning: (bossName, bossSubtitle) => {
@@ -148,68 +159,231 @@ export class SpaceForceUI {
     this.render();
   }
 
+  private padFocusKey: string | null = null;
+  private padNavActive = false;
+
+  private getElementFocusKey(el: HTMLElement): string {
+    if (el.id) return `#${el.id}`;
+    if (el.dataset.style) return `style:${el.dataset.style}`;
+    if (el.dataset.tab) return `tab:${el.dataset.tab}`;
+    if (el.dataset.stage) return `stage:${el.dataset.stage}`;
+    if (el.dataset.diff) return `diff:${el.dataset.diff}`;
+    if (el.dataset.upgrade) return `upgrade:${el.dataset.upgrade}`;
+    if (el.dataset.previewShip) return `ship:${el.dataset.previewShip}`;
+    return el.textContent?.trim().slice(0, 24) ?? 'item';
+  }
+
+  private getFocusableElements(): HTMLElement[] {
+    if (this.screen === 'hud') return [];
+    const scope: ParentNode = this.uiRoot.querySelector('.modal-backdrop') ?? this.uiRoot;
+    const raw = Array.from(
+      scope.querySelectorAll<HTMLElement>(
+        'button, [data-preview-ship]'
+      )
+    );
+    const items: HTMLElement[] = [];
+    for (const el of raw) {
+      // Skip inner ship button because the parent .ship-card handles both preview and equip/unlock
+      if (el.hasAttribute('data-select-ship')) continue;
+      // Skip completely invisible elements
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      // Keep disabled upgrade/difficulty buttons reachable? Better: keep upgrade buttons reachable so user can scroll all 8 upgrades, skip disabled only on click
+      items.push(el);
+    }
+    return items;
+  }
+
+  private applyPadFocus(scroll = true): void {
+    this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
+    if (!this.padNavActive || this.screen === 'hud') return;
+
+    const items = this.getFocusableElements();
+    if (items.length === 0) return;
+
+    let target = this.padFocusKey
+      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
+      : null;
+
+    if (!target) {
+      target =
+        items.find((el) => el.id === 'btn-launch') ??
+        items.find((el) => el.id === 'pause-resume') ??
+        items.find((el) => el.id === 'debrief-next' || el.id === 'debrief-retry') ??
+        items[0];
+    }
+
+    if (!target) return;
+    this.padFocusKey = this.getElementFocusKey(target);
+    target.classList.add('pad-focus');
+    if (scroll) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    }
+
+    // Live-preview ship when highlighting a ship card with the controller
+    if (target.dataset.previewShip) {
+      this.engine.setHangarPreview(target.dataset.previewShip as ShipId, this.selectedStageId);
+    }
+  }
+
+  private movePadFocus(dir: 'up' | 'down' | 'left' | 'right'): void {
+    const items = this.getFocusableElements();
+    if (items.length === 0) return;
+
+    this.padNavActive = true;
+    const current = this.padFocusKey
+      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
+      : null;
+
+    if (!current) {
+      this.padFocusKey = this.getElementFocusKey(items[0]);
+      this.applyPadFocus(true);
+      this.audio.playUiClick();
+      return;
+    }
+
+    const curRect = current.getBoundingClientRect();
+    const curX = curRect.left + curRect.width / 2;
+    const curY = curRect.top + curRect.height / 2;
+
+    let best: HTMLElement | null = null;
+    let bestScore = Infinity;
+
+    for (const el of items) {
+      if (el === current) continue;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const dx = cx - curX;
+      const dy = cy - curY;
+
+      let primary = 0;
+      let perp = 0;
+      if (dir === 'right') {
+        if (dx <= 10) continue;
+        primary = dx;
+        perp = Math.abs(dy);
+      } else if (dir === 'left') {
+        if (dx >= -10) continue;
+        primary = -dx;
+        perp = Math.abs(dy);
+      } else if (dir === 'down') {
+        if (dy <= 10) continue;
+        primary = dy;
+        perp = Math.abs(dx);
+      } else {
+        if (dy >= -10) continue;
+        primary = -dy;
+        perp = Math.abs(dx);
+      }
+
+      const score = primary + perp * 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+
+    // Linear wrap fallback so every button on screen (including top bar <-> panel) is 100% reachable
+    if (!best) {
+      const idx = items.indexOf(current);
+      const step = dir === 'down' || dir === 'right' ? 1 : -1;
+      best = items[(idx + step + items.length) % items.length];
+    }
+
+    this.padFocusKey = this.getElementFocusKey(best);
+    this.applyPadFocus(true);
+    this.audio.playUiClick();
+  }
+
+  private activatePadFocus(): void {
+    const items = this.getFocusableElements();
+    if (items.length === 0) return;
+
+    this.padNavActive = true;
+    const target = this.padFocusKey
+      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
+      : null;
+
+    if (!target) {
+      this.applyPadFocus(true);
+      return;
+    }
+
+    if (target.dataset.previewShip) {
+      const innerBtn = target.querySelector<HTMLButtonElement>('[data-select-ship]');
+      if (innerBtn && !innerBtn.disabled) {
+        innerBtn.click();
+      } else {
+        target.click();
+      }
+      return;
+    }
+
+    if (target instanceof HTMLButtonElement && target.disabled) {
+      return;
+    }
+    target.click();
+  }
+
   private handleGamepadMenuAction(action: GamepadMenuAction): void {
     if (this.screen === 'hud') {
       if (action === 'pause') this.togglePause(true);
       return;
     }
 
+    if (action === 'navUp') {
+      this.movePadFocus('up');
+      return;
+    }
+    if (action === 'navDown') {
+      this.movePadFocus('down');
+      return;
+    }
+    if (action === 'navLeft') {
+      this.movePadFocus('left');
+      return;
+    }
+    if (action === 'navRight') {
+      this.movePadFocus('right');
+      return;
+    }
+
     if (this.screen === 'paused') {
-      if (action === 'pause' || action === 'confirm') this.togglePause(false);
-      else if (action === 'back') this.returnToHangar('missions');
+      if (action === 'pause') this.togglePause(false);
+      else if (action === 'back') this.togglePause(false);
+      else if (action === 'confirm') this.activatePadFocus();
       return;
     }
 
     if (this.screen === 'debrief') {
-      if (action === 'confirm' || action === 'pause') {
-        const r = this.lastResult;
-        const nextStageId = (r?.stageId ?? 1) + 1;
-        if (r?.victory && nextStageId <= STAGES.length && isStageUnlocked(this.save, nextStageId)) {
-          this.selectedStageId = nextStageId;
-          this.selectedDifficulty = 'normal';
-        }
-        this.launchMission();
-      } else if (action === 'back') {
-        this.returnToHangar('hangar');
-      }
+      if (action === 'confirm') this.activatePadFocus();
+      else if (action === 'pause') this.launchMission();
+      else if (action === 'back') this.returnToHangar('hangar');
       return;
     }
 
-    // Hangar navigation with controller
+    // Hangar shortcuts + universal activation
     const tabs: HangarTab[] = ['missions', 'hangar', 'shipyard'];
     if (action === 'prevTab' || action === 'nextTab') {
+      this.padNavActive = true;
       this.audio.playUiClick();
       const idx = tabs.indexOf(this.activeTab);
       const next = (idx + (action === 'nextTab' ? 1 : tabs.length - 1)) % tabs.length;
       this.activeTab = tabs[next];
+      this.padFocusKey = `tab:${this.activeTab}`;
       this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
-      this.renderHangar();
-    } else if (action === 'confirm' || action === 'pause') {
+      this.render();
+    } else if (action === 'confirm') {
+      this.activatePadFocus();
+    } else if (action === 'pause') {
       this.launchMission();
-    } else if (action === 'navUp' || action === 'navDown') {
-      const delta = action === 'navDown' ? 1 : -1;
-      if (this.activeTab === 'missions') {
-        const nextId = Math.max(1, Math.min(STAGES.length, this.selectedStageId + delta));
-        if (nextId !== this.selectedStageId) {
-          this.audio.playUiClick();
-          this.selectedStageId = nextId;
-          if (!isDifficultyUnlocked(this.save, nextId, this.selectedDifficulty)) {
-            this.selectedDifficulty = 'normal';
-          }
-          this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
-          this.renderHangar();
-        }
-      } else if (this.activeTab === 'shipyard') {
-        const idx = SHIPS.findIndex((s) => s.id === this.save.selectedShip);
-        const nextIdx = (idx + delta + SHIPS.length) % SHIPS.length;
-        const targetShip = SHIPS[nextIdx];
-        this.audio.playUiClick();
-        if (this.save.unlockedShips.includes(targetShip.id)) {
-          unlockOrSelectShip(this.save, targetShip.id);
-          this.renderHangar();
-        }
-        this.engine.setHangarPreview(targetShip.id, this.selectedStageId);
-      }
+    } else if (action === 'back') {
+      // Jump straight to Launch CTA
+      this.padNavActive = true;
+      this.padFocusKey = '#btn-launch';
+      this.applyPadFocus(true);
+      this.audio.playUiClick();
     }
   }
 
@@ -258,6 +432,10 @@ export class SpaceForceUI {
     this.audio.playUiClick();
     this.engine.setPaused(pause);
     this.screen = pause ? 'paused' : 'hud';
+    if (pause && this.gamepadConnected) {
+      this.padNavActive = true;
+      this.padFocusKey = '#pause-resume';
+    }
     this.render();
     if (!pause && this.lastHud) {
       this.updateHudDom(this.lastHud);
@@ -268,6 +446,10 @@ export class SpaceForceUI {
     this.audio.playUiClick();
     this.activeTab = tab;
     this.screen = 'hangar';
+    if (this.gamepadConnected) {
+      this.padNavActive = true;
+      this.padFocusKey = `tab:${tab}`;
+    }
     this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
     this.render();
   }
@@ -284,6 +466,9 @@ export class SpaceForceUI {
       this.appendPauseModal();
     } else if (this.screen === 'debrief') {
       this.renderDebrief();
+    }
+    if (this.gamepadConnected && this.padNavActive) {
+      this.applyPadFocus(false);
     }
   }
 
@@ -652,6 +837,10 @@ export class SpaceForceUI {
         this.renderHangar();
       });
     });
+
+    if (this.gamepadConnected && this.padNavActive) {
+      this.applyPadFocus(false);
+    }
   }
 
   private renderHudShell(): void {

@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   getDifficultyDef,
   getStageDef,
@@ -162,7 +163,9 @@ export type GamepadMenuAction =
   | 'prevTab'
   | 'nextTab'
   | 'navUp'
-  | 'navDown';
+  | 'navDown'
+  | 'navLeft'
+  | 'navRight';
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -311,19 +314,29 @@ export class SpaceForceEngine {
     this.scene.background = new THREE.Color(0x030712);
     this.scene.fog = new THREE.FogExp2(0x040916, 0.011);
 
+    // Studio IBL environment so metallic 3D enemies and ships catch bright specular highlights
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.65;
+    pmrem.dispose();
+
     this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 160);
     this.camera.position.set(0, 24.5, 11.8);
     this.camera.lookAt(0, 0, -1.8);
 
     // Lighting rig
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.05);
+    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x1e293b, 1.35);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.85);
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 2.0);
     keyLight.position.set(10, 26, 14);
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    const frontFill = new THREE.DirectionalLight(0xfef3c7, 0.95);
+    frontFill.position.set(-10, 18, 16);
+    this.scene.add(frontFill);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.25);
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
@@ -702,6 +715,8 @@ export class SpaceForceEngine {
       else if (gp.nextTabPressed) this.callbacks.onGamepadMenuAction?.('nextTab');
       else if (gp.navUpPressed) this.callbacks.onGamepadMenuAction?.('navUp');
       else if (gp.navDownPressed) this.callbacks.onGamepadMenuAction?.('navDown');
+      else if (gp.navLeftPressed) this.callbacks.onGamepadMenuAction?.('navLeft');
+      else if (gp.navRightPressed) this.callbacks.onGamepadMenuAction?.('navRight');
     }
   }
 

@@ -310,77 +310,92 @@ export type EnemyKind = 'scout' | 'interceptor' | 'turret' | 'frigate' | 'mine';
 
 export function createEnemyModel(kind: EnemyKind): { group: THREE.Group; turretHead?: THREE.Object3D; spinPart?: THREE.Object3D } {
   const group = new THREE.Group();
-  const armorDark = makeMetallic(0x334155, 0.42, 0.7);
-  const crimsonMat = makeMetallic(0xb91c1c, 0.35, 0.58);
-  const bronzeMat = makeMetallic(0x7c2d12, 0.38, 0.65);
-  const orangeGlow = makeGlow(0xf97316, 2.0);
-  const redGlow = makeGlow(0xef4444, 2.2);
+  const armorSteel = makeMetallic(0x94a3b8, 0.36, 0.48, 0x1e293b, 0.22);
+  const crimsonMat = makeMetallic(0xef4444, 0.32, 0.38, 0x991b1b, 0.34);
+  const bronzeMat = makeMetallic(0xd97706, 0.34, 0.44, 0x78350f, 0.28);
+  const orangeGlow = makeGlow(0xfb923c, 2.1);
+  const redGlow = makeGlow(0xf43f5e, 2.2);
+  const cyanTrim = makeGlow(0xfde047, 1.8);
 
   if (kind === 'scout') {
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.38, 1.25, 5), crimsonMat);
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.32, 5), crimsonMat);
     body.rotation.x = Math.PI / 2;
     group.add(body);
 
-    const wings = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 0.42), armorDark);
-    wings.position.z = -0.1;
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.1, 0.46), armorSteel);
+    wings.position.z = -0.08;
     group.add(wings);
 
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.28), orangeGlow);
-    eye.position.set(0, 0.14, 0.12);
+    for (const side of [-1, 1]) {
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.42), orangeGlow);
+      tip.position.set(side * 0.76, 0.04, -0.06);
+      group.add(tip);
+    }
+
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.32), cyanTrim);
+    eye.position.set(0, 0.16, 0.14);
     group.add(eye);
     return { group };
   }
 
   if (kind === 'interceptor') {
-    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.28, 1.55), armorDark);
+    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.3, 1.6), armorSteel);
     group.add(fuselage);
 
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.65, 4), crimsonMat);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.72, 4), crimsonMat);
     nose.rotation.x = Math.PI / 2;
-    nose.position.z = 1.05;
+    nose.position.z = 1.08;
     group.add(nose);
 
     for (const side of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.62), crimsonMat);
-      wing.position.set(side * 0.72, 0, 0.08);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 0.65), crimsonMat);
+      wing.position.set(side * 0.75, 0, 0.08);
       wing.rotation.y = side * 0.35;
       group.add(wing);
 
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 6), armorDark);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.95, 6), armorSteel);
       pod.rotation.x = Math.PI / 2;
-      pod.position.set(side * 0.98, 0, 0.35);
+      pod.position.set(side * 1.0, 0.02, 0.35);
       group.add(pod);
+
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.52), orangeGlow);
+      strip.position.set(side * 0.78, 0.08, 0.06);
+      group.add(strip);
     }
 
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), orangeGlow);
-    core.position.set(0, 0.18, 0.15);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), cyanTrim);
+    core.position.set(0, 0.2, 0.15);
     group.add(core);
     return { group };
   }
 
   if (kind === 'turret') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.12, 0.48, 8), armorDark);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.16, 0.5, 8), armorSteel);
     base.position.y = -0.22;
     group.add(base);
 
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 6, 16), bronzeMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.09, 6, 16), bronzeMat);
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.05;
+    ring.position.y = 0.06;
     group.add(ring);
 
     const turretHead = new THREE.Group();
-    const dome = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.42, 0.85), crimsonMat);
-    dome.position.y = 0.22;
+    const dome = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.44, 0.9), crimsonMat);
+    dome.position.y = 0.24;
     turretHead.add(dome);
 
+    const sensor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.32), cyanTrim);
+    sensor.position.set(0, 0.48, 0);
+    turretHead.add(sensor);
+
     for (const side of [-0.22, 0.22]) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.05, 8), armorDark);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.1, 8), armorSteel);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(side, 0.24, 0.68);
+      barrel.position.set(side, 0.25, 0.7);
       turretHead.add(barrel);
 
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), orangeGlow);
-      tip.position.set(side, 0.24, 1.2);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), orangeGlow);
+      tip.position.set(side, 0.25, 1.24);
       turretHead.add(tip);
     }
 
@@ -389,42 +404,50 @@ export function createEnemyModel(kind: EnemyKind): { group: THREE.Group; turretH
   }
 
   if (kind === 'frigate') {
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 2.55), armorDark);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.56, 2.6), armorSteel);
     group.add(hull);
 
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.32, 1.75), crimsonMat);
-    deck.position.set(0, 0.36, -0.1);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.34, 1.82), crimsonMat);
+    deck.position.set(0, 0.38, -0.1);
     group.add(deck);
 
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.55), armorDark);
-    bridge.position.set(0, 0.62, -0.45);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.38, 0.6), armorSteel);
+    bridge.position.set(0, 0.64, -0.45);
     group.add(bridge);
 
-    const reactor = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), orangeGlow);
-    reactor.position.set(0, 0.44, 0.55);
+    const bridgeLight = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.14), cyanTrim);
+    bridgeLight.position.set(0, 0.72, -0.14);
+    group.add(bridgeLight);
+
+    const reactor = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), orangeGlow);
+    reactor.position.set(0, 0.48, 0.56);
     group.add(reactor);
 
     for (const side of [-1, 1]) {
-      const sponson = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.32, 1.55), bronzeMat);
-      sponson.position.set(side * 1.05, 0, 0.2);
+      const sponson = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 1.6), bronzeMat);
+      sponson.position.set(side * 1.08, 0.02, 0.2);
       group.add(sponson);
 
-      const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.85, 8), armorDark);
+      const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.9, 8), armorSteel);
       gun.rotation.x = Math.PI / 2;
-      gun.position.set(side * 1.05, 0.08, 1.15);
+      gun.position.set(side * 1.08, 0.1, 1.18);
       group.add(gun);
+
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), orangeGlow);
+      tip.position.set(side * 1.08, 0.1, 1.62);
+      group.add(tip);
     }
     return { group };
   }
 
   // Pulse Mine
   const spinPart = new THREE.Group();
-  const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(0.56, 0), armorDark);
+  const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 0), armorSteel);
   spinPart.add(sphere);
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 8, 16), redGlow);
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.1, 8, 16), redGlow);
   belt.rotation.x = Math.PI / 2;
   spinPart.add(belt);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), redGlow);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), cyanTrim);
   core.position.y = 0.48;
   spinPart.add(core);
   group.add(spinPart);
@@ -438,11 +461,11 @@ export function createBossModel(stageId: number): BossModelHandle {
   const telegraphLines: THREE.Mesh[] = [];
   const beamMeshes: THREE.Mesh[] = [];
 
-  const steelMat = makeMetallic(0x334155, 0.35, 0.78);
-  const darkSteel = makeMetallic(0x1e293b, 0.45, 0.72);
-  const redArmor = makeMetallic(0x991b1b, 0.32, 0.62);
-  const amberArmor = makeMetallic(0xb45309, 0.34, 0.68);
-  const coreGlow = makeGlow(stageId === 2 ? 0xf59e0b : stageId === 3 ? 0xf43f5e : 0xf97316, 2.4);
+  const steelMat = makeMetallic(0x94a3b8, 0.34, 0.48, 0x1e293b, 0.22);
+  const darkSteel = makeMetallic(0x64748b, 0.38, 0.46, 0x0f172a, 0.2);
+  const redArmor = makeMetallic(0xef4444, 0.3, 0.36, 0x991b1b, 0.34);
+  const amberArmor = makeMetallic(0xf59e0b, 0.32, 0.42, 0x92400e, 0.3);
+  const coreGlow = makeGlow(stageId === 2 ? 0xfbbf24 : stageId === 3 ? 0xf43f5e : 0xfb923c, 2.4);
 
   const createBeamPair = (xOffset: number, zStart: number): void => {
     const len = 26;
