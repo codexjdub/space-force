@@ -1,0 +1,134 @@
+import type { ControlMode, DifficultyId, SaveData, ShipId, StageDef } from '../types';
+import type { EngineCallbacks } from './engine';
+import type { EnemyKind, PickupKind } from './models';
+
+export interface IGameEngine {
+  setControlMode(mode: ControlMode): void;
+  setHangarPreview(shipId: ShipId, stageId: number): void;
+  enterHangar(shipId: ShipId, stageId: number): void;
+  startMission(stageId: number, difficulty: DifficultyId, save: SaveData): void;
+  setPaused(paused: boolean): void;
+  isPaused(): boolean;
+  activateShield(): boolean;
+  activateLaser(): boolean;
+  activateMegaBomb(): boolean;
+  dispose(): void;
+}
+
+export interface CanvasProjectileView {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  fromPlayer: boolean;
+  kind: 'main' | 'overdrive' | 'wing' | 'missile' | 'enemy' | 'enemyHeavy';
+  age: number;
+}
+
+export interface CanvasEnemyView {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  z: number;
+  vx: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  age: number;
+  hitFlash: number;
+  aimAngle: number;
+}
+
+export interface CanvasBossSubPartView {
+  id: string;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+}
+
+export interface CanvasBossView {
+  stageId: number;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+  age: number;
+  dying: boolean;
+  subParts: CanvasBossSubPartView[];
+  beamState: 'idle' | 'telegraph' | 'firing';
+  beamOffsetsX: number[];
+}
+
+export interface CanvasStarView {
+  x: number;
+  z: number;
+  age: number;
+  magnetized: boolean;
+}
+
+export interface CanvasAstronautView {
+  x: number;
+  z: number;
+  progress: number;
+  age: number;
+  beaming: boolean;
+}
+
+export interface CanvasPickupView {
+  kind: PickupKind;
+  x: number;
+  z: number;
+  age: number;
+}
+
+export interface CanvasParticleView {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  kind: 'explosion' | 'spark' | 'ring' | 'arc';
+  endX?: number;
+  endZ?: number;
+}
+
+export interface CanvasRenderState {
+  mode: 'hangar' | 'playing' | 'paused' | 'debrief';
+  time: number;
+  scrollOffset: number;
+  stageTheme: StageDef['theme'];
+  shipId: ShipId;
+  playerX: number;
+  playerZ: number;
+  playerVx: number;
+  playerVz: number;
+  playerVisible: boolean;
+  shieldRatio: number;
+  laserActive: boolean;
+  overdriveActive: boolean;
+  screenShake: number;
+  flashAlpha: number;
+  flashColor: string;
+  projectiles: CanvasProjectileView[];
+  enemies: CanvasEnemyView[];
+  boss: CanvasBossView | null;
+  stars: CanvasStarView[];
+  astronauts: CanvasAstronautView[];
+  pickups: CanvasPickupView[];
+  particles: CanvasParticleView[];
+}
+
+export interface ICanvasStyleRenderer {
+  resize(width: number, height: number): void;
+  render(ctx: CanvasRenderingContext2D, width: number, height: number, state: CanvasRenderState): void;
+  worldToScreen(wx: number, wz: number, width: number, height: number): { sx: number; sy: number };
+  screenToWorld(sx: number, sy: number, width: number, height: number): { wx: number; wz: number };
+}
+
+export type { EngineCallbacks };

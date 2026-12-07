@@ -26,6 +26,9 @@ import {
 } from '../save';
 import { SoundEngine } from '../audio';
 import { SpaceForceEngine, type GamepadMenuAction } from '../game/engine';
+import { CanvasArcadeEngine } from '../game/canvasEngine';
+import type { EngineCallbacks, IGameEngine } from '../game/engineInterface';
+import type { VisualStyle } from '../types';
 
 type HangarTab = 'missions' | 'hangar' | 'shipyard';
 type ScreenState = 'hangar' | 'hud' | 'paused' | 'debrief';
@@ -35,7 +38,8 @@ export class SpaceForceUI {
   private readonly fxLayer: HTMLElement;
   private readonly save: SaveData;
   private readonly audio: SoundEngine;
-  private readonly engine: SpaceForceEngine;
+  private canvas: HTMLCanvasElement;
+  private engine!: IGameEngine;
 
   private screen: ScreenState = 'hangar';
   private activeTab: HangarTab = 'missions';
@@ -59,10 +63,27 @@ export class SpaceForceUI {
     this.fxLayer = fxLayer;
     this.save = save;
     this.audio = audio;
+    this.canvas = canvas;
 
     this.audio.setSettings(save.soundEnabled, save.musicEnabled);
 
-    this.engine = new SpaceForceEngine(canvas, save, audio, {
+    this.mountEngine(this.save.visualStyle, false);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+        if (this.screen === 'hud') {
+          this.togglePause(true);
+        } else if (this.screen === 'paused') {
+          this.togglePause(false);
+        }
+      }
+    });
+
+    this.render();
+  }
+
+  private buildEngineCallbacks(): EngineCallbacks {
+    return {
       onHudUpdate: (snap) => {
         this.lastHud = snap;
         if (this.screen === 'hud') {
@@ -89,19 +110,41 @@ export class SpaceForceUI {
       onGamepadMenuAction: (action) => {
         this.handleGamepadMenuAction(action);
       },
-    });
+    };
+  }
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
-        if (this.screen === 'hud') {
-          this.togglePause(true);
-        } else if (this.screen === 'paused') {
-          this.togglePause(false);
-        }
-      }
-    });
+  private mountEngine(style: VisualStyle, replaceCanvas = true): void {
+    if (this.engine) {
+      this.engine.dispose();
+    }
+
+    if (replaceCanvas && this.canvas.parentElement) {
+      const fresh = document.createElement('canvas');
+      fresh.id = 'game-canvas';
+      this.canvas.parentElement.replaceChild(fresh, this.canvas);
+      this.canvas = fresh;
+    }
+
+    document.body.dataset.theme = style;
+    const callbacks = this.buildEngineCallbacks();
+
+    if (style === '3d') {
+      this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks);
+    } else {
+      this.engine = new CanvasArcadeEngine(this.canvas, style, this.save, this.audio, callbacks);
+    }
 
     this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
+  }
+
+  private switchVisualStyle(style: VisualStyle): void {
+    if (this.save.visualStyle === style) return;
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.save.visualStyle = style;
+    persistSave(this.save);
+    this.screen = 'hangar';
+    this.mountEngine(style, true);
     this.render();
   }
 
@@ -249,6 +292,13 @@ export class SpaceForceUI {
     const activeShip = getShipDef(this.save.selectedShip);
     const stats = computePlayerStats(this.save);
     const stageDef = getStageDef(this.selectedStageId);
+    const style = this.save.visualStyle;
+    const editionLabel =
+      style === 'pixel'
+        ? 'Retro 32-Bit Pixel Art'
+        : style === 'neon'
+          ? 'Sleek Neon Vector'
+          : '3D Orbital Arcade Strike';
 
     this.uiRoot.innerHTML = `
       <div class="hangar-shell">
@@ -261,8 +311,14 @@ export class SpaceForceUI {
             </div>
             <div>
               <h1 class="brand-title">SPACE FORCE</h1>
-              <div class="brand-sub">3D Orbital Arcade Strike</div>
+              <div class="brand-sub">${editionLabel}</div>
             </div>
+          </div>
+
+          <div class="style-switcher" role="group" aria-label="Visual Engine Style">
+            <button class="style-pill ${style === '3d' ? 'active' : ''}" data-style="3d" id="btn-style-3d">3D SCI-FI</button>
+            <button class="style-pill ${style === 'pixel' ? 'active' : ''}" data-style="pixel" id="btn-style-pixel">PIXEL 32-BIT</button>
+            <button class="style-pill ${style === 'neon' ? 'active' : ''}" data-style="neon" id="btn-style-neon">NEON VECTOR</button>
           </div>
 
           <div class="topbar-stats">
@@ -498,6 +554,12 @@ export class SpaceForceUI {
 
   private bindHangarEvents(): void {
     this.uiRoot.querySelector('#btn-launch')?.addEventListener('click', () => this.launchMission());
+
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.switchVisualStyle(btn.dataset.style as VisualStyle);
+      });
+    });
 
     this.uiRoot.querySelector('#btn-control-mode')?.addEventListener('click', () => {
       this.audio.unlock();

@@ -14,6 +14,8 @@ export type DifficultyId = 'normal' | 'hard' | 'insane';
 
 export type ControlMode = 'follow' | 'drag';
 
+export type VisualStyle = '3d' | 'pixel' | 'neon';
+
 export interface UpgradeDef {
   key: UpgradeKey;
   name: string;
@@ -84,6 +86,7 @@ export interface SaveData {
   soundEnabled: boolean;
   musicEnabled: boolean;
   controlMode: ControlMode;
+  visualStyle: VisualStyle;
 }
 
 export interface HudSnapshot {

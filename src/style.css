@@ -218,6 +218,71 @@ button:disabled {
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
 }
 
+.style-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 3px;
+  background: var(--panel-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  pointer-events: auto;
+}
+
+.style-pill {
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.style-pill:hover {
+  color: var(--text-primary);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.style-pill.active {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff;
+}
+
+/* Pixel 32-Bit Arcade Theme Overrides */
+body[data-theme='pixel'] #game-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+body[data-theme='pixel'] {
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --border-subtle: rgba(250, 204, 21, 0.28);
+  --border-strong: rgba(250, 204, 21, 0.55);
+}
+
+body[data-theme='pixel'] .style-pill.active,
+body[data-theme='pixel'] .launch-btn {
+  background: linear-gradient(180deg, #f59e0b, #d97706);
+  box-shadow: 0 4px 0 #78350f;
+}
+
+/* Sleek Neon Vector Theme Overrides */
+body[data-theme='neon'] {
+  --panel-bg: rgba(3, 8, 20, 0.86);
+  --border-subtle: rgba(56, 189, 248, 0.24);
+  --border-strong: rgba(56, 189, 248, 0.55);
+}
+
+body[data-theme='neon'] .style-pill.active {
+  background: linear-gradient(135deg, #0891b2, #22d3ee);
+  color: #020617;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
