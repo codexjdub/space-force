@@ -1,0 +1,2048 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+  getDifficultyDef,
+  getStageDef,
+  type ControlMode,
+  type DifficultyId,
+  type HudSnapshot,
+  type MissionResult,
+  type SaveData,
+  type ShipId,
+  type StageMedals,
+} from '../types';
+import { computePlayerStats, countMedals, persistSave, type ComputedPlayerStats } from '../save';
+import { SoundEngine } from '../audio';
+import { SpaceEnvironment } from './environment';
+import {
+  createAstronautModel,
+  createBossModel,
+  createEnemyModel,
+  createPickupMesh,
+  createPlayerShipModel,
+  createStarMesh,
+  type AstronautModelHandle,
+  type BossModelHandle,
+  type EnemyKind,
+  type PickupKind,
+  type PlayerModelHandle,
+} from './models';
+import { buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
+
+const ARENA_X = 8.4;
+const ARENA_Z_MIN = -10.5;
+const ARENA_Z_MAX = 8.8;
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  radius: number;
+  fromPlayer: boolean;
+  homing: boolean;
+  life: number;
+}
+
+interface EnemyEntity {
+  id: number;
+  kind: EnemyKind;
+  mesh: THREE.Group;
+  turretHead?: THREE.Object3D;
+  spinPart?: THREE.Object3D;
+  hpBarFill?: THREE.Mesh;
+  hpBarGroup?: THREE.Group;
+  x: number;
+  z: number;
+  startX: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  pattern: MovementPattern;
+  speed: number;
+  age: number;
+  fireCooldown: number;
+  scoreValue: number;
+  starCount: number;
+  squadId: number | null;
+  hitFlash: number;
+  hoverTargetZ: number;
+}
+
+interface BossSubPartRuntime {
+  id: string;
+  mesh: THREE.Group;
+  localOffset: THREE.Vector3;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  fireTimer: number;
+}
+
+interface BossEntity {
+  stageId: number;
+  name: string;
+  subtitle: string;
+  handle: BossModelHandle;
+  x: number;
+  z: number;
+  targetZ: number;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+  age: number;
+  entering: boolean;
+  dying: boolean;
+  deathTimer: number;
+  subParts: BossSubPartRuntime[];
+  volleyTimer: number;
+  spiralAngle: number;
+  beamCycleTimer: number;
+  beamState: 'idle' | 'telegraph' | 'firing';
+  beamStateTimer: number;
+  beamHitCooldown: number;
+}
+
+interface StarEntity {
+  mesh: THREE.Mesh;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  value: number;
+  age: number;
+  magnetized: boolean;
+}
+
+interface AstronautEntity {
+  handle: AstronautModelHandle;
+  x: number;
+  z: number;
+  progress: number;
+  rescued: boolean;
+  age: number;
+}
+
+interface PickupEntity {
+  kind: PickupKind;
+  mesh: THREE.Group;
+  x: number;
+  z: number;
+  age: number;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  growSpeed: number;
+  isRing: boolean;
+}
+
+interface PendingSpawn {
+  time: number;
+  event: WaveSpawnEvent;
+  squadId: number | null;
+  offsetX: number;
+}
+
+export interface EngineCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onMissionEnd: (result: MissionResult) => void;
+  onBossWarning: (bossName: string, bossSubtitle: string) => void;
+  onCallout: (text: string, screenX: number, screenY: number, variant?: 'gold' | 'cyan' | 'green' | 'red') => void;
+}
+
+export class SpaceForceEngine {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly env: SpaceEnvironment;
+  private readonly audio: SoundEngine;
+  private readonly callbacks: EngineCallbacks;
+
+  private readonly worldGroup = new THREE.Group();
+  private readonly flashLight: THREE.PointLight;
+  private readonly laserLight: THREE.PointLight;
+
+  private playerModel: PlayerModelHandle;
+  private currentShipId: ShipId = 'vanguard';
+  private saveRef: SaveData;
+
+  private mode: 'hangar' | 'playing' | 'paused' | 'debrief' = 'hangar';
+  private rafId = 0;
+  private lastFrameTime = 0;
+  private hudEmitAccum = 0;
+  private hangarTime = 0;
+
+  // Player combat state
+  private stats!: ComputedPlayerStats;
+  private playerX = 0;
+  private playerZ = 5.4;
+  private playerVx = 0;
+  private playerVz = 0;
+  private hp = 100;
+  private maxHp = 100;
+  private invulnTimer = 0;
+  private untouched = true;
+  private mainFireTimer = 0;
+  private wingFireTimer = 0;
+  private missileTimer = 0;
+  private overdriveTimer = 0;
+
+  // Active abilities
+  private shieldCharges = 1;
+  private laserCharges = 1;
+  private bombCharges = 1;
+  private shieldTimer = 0;
+  private laserTimer = 0;
+  private laserDamageTick = 0;
+
+  // Mission state
+  private stageId = 1;
+  private difficulty: DifficultyId = 'normal';
+  private missionTime = 0;
+  private bossSpawnTime = 60;
+  private score = 0;
+  private starsCollected = 0;
+  private enemiesSpawned = 0;
+  private enemiesKilled = 0;
+  private astronautsTotal = 0;
+  private astronautsRescued = 0;
+  private nextEnemyId = 1;
+  private nextSquadId = 1;
+  private squadRemaining = new Map<number, number>();
+  private pendingSpawns: PendingSpawn[] = [];
+  private bossWarningShown = false;
+  private missionEnding = false;
+  private screenShake = 0;
+
+  // Active entities
+  private projectiles: Projectile[] = [];
+  private enemies: EnemyEntity[] = [];
+  private boss: BossEntity | null = null;
+  private stars: StarEntity[] = [];
+  private astronauts: AstronautEntity[] = [];
+  private pickups: PickupEntity[] = [];
+  private particles: Particle[] = [];
+
+  // Shared geometries & materials for projectiles/particles
+  private readonly playerBoltGeo = new THREE.CapsuleGeometry(0.09, 0.72, 4, 6);
+  private readonly playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+  private readonly overdriveBoltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  private readonly wingBoltMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+  private readonly missileGeo = new THREE.ConeGeometry(0.14, 0.65, 6);
+  private readonly missileMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  private readonly enemyOrbGeo = new THREE.SphereGeometry(0.24, 8, 8);
+  private readonly enemyOrbMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  private readonly enemyHeavyOrbMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  private readonly particleGeo = new THREE.SphereGeometry(0.28, 7, 7);
+  private readonly ringGeo = new THREE.RingGeometry(0.4, 0.72, 24);
+
+  // Input state
+  private keys = new Set<string>();
+  private pointerActive = false;
+  private pointerDown = false;
+  private pointerWorldX = 0;
+  private pointerWorldZ = 5.4;
+  private dragStartWorldX = 0;
+  private dragStartWorldZ = 5.4;
+  private dragShipStartX = 0;
+  private dragShipStartZ = 5.4;
+  private usePointerControl = false;
+  private controlMode: ControlMode = 'follow';
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly rayHit = new THREE.Vector3();
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    save: SaveData,
+    audio: SoundEngine,
+    callbacks: EngineCallbacks
+  ) {
+    this.canvas = canvas;
+    this.saveRef = save;
+    this.audio = audio;
+    this.callbacks = callbacks;
+    this.controlMode = save.controlMode;
+
+    // Renderer setup
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+
+    // Scene & Camera
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x030712);
+    this.scene.fog = new THREE.FogExp2(0x040916, 0.011);
+
+    this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 160);
+    this.camera.position.set(0, 24.5, 11.8);
+    this.camera.lookAt(0, 0, -1.8);
+
+    // Lighting rig
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.05);
+    this.scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.85);
+    keyLight.position.set(10, 26, 14);
+    this.scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    rimLight.position.set(-14, 12, -16);
+    this.scene.add(rimLight);
+
+    this.flashLight = new THREE.PointLight(0xff7b00, 0, 22, 1.6);
+    this.flashLight.position.set(0, 2, 0);
+    this.scene.add(this.flashLight);
+
+    this.laserLight = new THREE.PointLight(0x38bdf8, 0, 18, 1.5);
+    this.laserLight.position.set(0, 2, 0);
+    this.scene.add(this.laserLight);
+
+    // Environment & World
+    this.env = new SpaceEnvironment();
+    this.scene.add(this.env.group);
+    this.scene.add(this.worldGroup);
+
+    // Post-processing with tuned UnrealBloomPass
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.36,
+      0.34,
+      0.9
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
+    // Initial player ship
+    this.currentShipId = save.selectedShip;
+    this.playerModel = createPlayerShipModel(this.currentShipId);
+    this.worldGroup.add(this.playerModel.group);
+
+    this.bindEvents();
+    this.lastFrameTime = performance.now();
+    this.loop(this.lastFrameTime);
+  }
+
+  public setControlMode(mode: ControlMode): void {
+    this.controlMode = mode;
+  }
+
+  public setHangarPreview(shipId: ShipId, stageId: number): void {
+    if (shipId !== this.currentShipId) {
+      this.worldGroup.remove(this.playerModel.group);
+      this.currentShipId = shipId;
+      this.playerModel = createPlayerShipModel(shipId);
+      this.worldGroup.add(this.playerModel.group);
+      this.spawnExplosion(0, 0, 0x38bdf8, 0.7, false);
+    }
+    const stageDef = getStageDef(stageId);
+    if (this.env.getTheme() !== stageDef.theme) {
+      this.env.setTheme(stageDef.theme);
+    }
+  }
+
+  public enterHangar(shipId: ShipId, stageId: number): void {
+    this.clearCombatEntities();
+    this.mode = 'hangar';
+    this.setHangarPreview(shipId, stageId);
+    this.playerModel.group.visible = true;
+    this.playerModel.shieldMesh.visible = false;
+    this.playerModel.laserBeamGroup.visible = false;
+    this.audio.setMusicMode('hangar');
+  }
+
+  public startMission(stageId: number, difficulty: DifficultyId, save: SaveData): void {
+    this.saveRef = save;
+    this.stageId = stageId;
+    this.difficulty = difficulty;
+    this.clearCombatEntities();
+    this.setHangarPreview(save.selectedShip, stageId);
+
+    this.stats = computePlayerStats(save);
+    this.hp = this.stats.maxHp;
+    this.maxHp = this.stats.maxHp;
+    this.playerX = 0;
+    this.playerZ = 5.6;
+    this.playerVx = 0;
+    this.playerVz = 0;
+    this.invulnTimer = 1.2;
+    this.untouched = true;
+    this.mainFireTimer = 0.2;
+    this.wingFireTimer = 0.35;
+    this.missileTimer = 1.0;
+    this.overdriveTimer = 0;
+
+    this.shieldCharges = this.stats.shieldCharges;
+    this.laserCharges = this.stats.laserCharges;
+    this.bombCharges = this.stats.bombCharges;
+    this.shieldTimer = 0;
+    this.laserTimer = 0;
+
+    this.missionTime = 0;
+    this.score = 0;
+    this.starsCollected = 0;
+    this.enemiesSpawned = 0;
+    this.enemiesKilled = 0;
+    this.astronautsTotal = 0;
+    this.astronautsRescued = 0;
+    this.bossWarningShown = false;
+    this.missionEnding = false;
+    this.screenShake = 0;
+    this.squadRemaining.clear();
+
+    // Build wave timeline
+    const script = buildStageScript(stageId);
+    this.bossSpawnTime = script.bossSpawnTime;
+    this.pendingSpawns = [];
+
+    for (const ev of script.events) {
+      if (ev.type === 'squad') {
+        const count = ev.count ?? 4;
+        const spacing = ev.spacing ?? 0.45;
+        const squadId = this.nextSquadId++;
+        this.squadRemaining.set(squadId, count);
+        for (let i = 0; i < count; i++) {
+          const spread = ev.spreadX ?? 0;
+          const offsetX = count > 1 && spread > 0 ? (i - (count - 1) / 2) * spread : 0;
+          this.pendingSpawns.push({
+            time: ev.time + i * spacing,
+            event: ev,
+            squadId,
+            offsetX,
+          });
+        }
+      } else {
+        if (ev.type === 'astronaut') {
+          this.astronautsTotal++;
+        }
+        this.pendingSpawns.push({
+          time: ev.time,
+          event: ev,
+          squadId: null,
+          offsetX: 0,
+        });
+      }
+    }
+    this.pendingSpawns.sort((a, b) => a.time - b.time);
+
+    this.playerModel.group.visible = true;
+    this.playerModel.group.position.set(this.playerX, 0, this.playerZ);
+    this.playerModel.group.rotation.set(0, 0, 0);
+    this.usePointerControl = false;
+
+    this.mode = 'playing';
+    this.audio.unlock();
+    this.audio.setMusicMode('combat');
+    this.emitHud();
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.mode !== 'playing' && this.mode !== 'paused') return;
+    this.mode = paused ? 'paused' : 'playing';
+  }
+
+  public isPaused(): boolean {
+    return this.mode === 'paused';
+  }
+
+  public activateShield(): boolean {
+    if (this.mode !== 'playing' || this.shieldCharges <= 0 || this.shieldTimer > 0.2) return false;
+    this.shieldCharges--;
+    this.shieldTimer = this.stats.shieldDuration;
+    this.audio.playShieldActivate();
+    this.emitWorldCallout('SHIELD ONLINE', this.playerX, this.playerZ - 1.2, 'cyan');
+    this.emitHud();
+    return true;
+  }
+
+  public activateLaser(): boolean {
+    if (this.mode !== 'playing' || this.laserCharges <= 0 || this.laserTimer > 0.2) return false;
+    this.laserCharges--;
+    this.laserTimer = this.stats.laserDuration;
+    this.laserDamageTick = 0;
+    this.audio.playLaserActivate();
+    this.emitWorldCallout('ORBITAL LASER', this.playerX, this.playerZ - 1.2, 'cyan');
+    this.emitHud();
+    return true;
+  }
+
+  public activateMegaBomb(): boolean {
+    if (this.mode !== 'playing' || this.bombCharges <= 0) return false;
+    this.bombCharges--;
+    this.audio.playMegaBomb();
+    this.screenShake = Math.max(this.screenShake, 0.85);
+    this.flashLight.color.setHex(0x38bdf8);
+    this.flashLight.intensity = 18;
+    this.flashLight.position.set(this.playerX, 4, this.playerZ);
+
+    // Expanding giant blast rings
+    this.spawnShockwave(this.playerX, this.playerZ, 0x7dd3fc, 22);
+    this.spawnShockwave(this.playerX, this.playerZ, 0xfacc15, 16);
+
+    // Vaporize all enemy projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.fromPlayer) {
+        this.spawnSpark(p.x, p.z, 0x7dd3fc, 2);
+        this.worldGroup.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Massive damage to all enemies
+    const bombDmg = this.stats.bombDamage;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      this.damageEnemy(this.enemies[i], bombDmg);
+    }
+
+    // Heavy damage to boss & sub-parts
+    if (this.boss && !this.boss.dying) {
+      for (const sp of this.boss.subParts) {
+        if (sp.alive) {
+          this.damageBossSubPart(this.boss, sp, bombDmg * 0.7);
+        }
+      }
+      this.damageBossCore(this.boss, bombDmg * 0.85);
+    }
+
+    this.emitWorldCallout('MEGA BOMB!', this.playerX, this.playerZ - 1.6, 'gold');
+    this.emitHud();
+    return true;
+  }
+
+  private clearCombatEntities(): void {
+    for (const p of this.projectiles) this.worldGroup.remove(p.mesh);
+    for (const e of this.enemies) this.worldGroup.remove(e.mesh);
+    for (const s of this.stars) this.worldGroup.remove(s.mesh);
+    for (const a of this.astronauts) this.worldGroup.remove(a.handle.group);
+    for (const pk of this.pickups) this.worldGroup.remove(pk.mesh);
+    for (const pt of this.particles) this.worldGroup.remove(pt.mesh);
+    if (this.boss) {
+      this.worldGroup.remove(this.boss.handle.group);
+      this.boss = null;
+    }
+    this.projectiles = [];
+    this.enemies = [];
+    this.stars = [];
+    this.astronauts = [];
+    this.pickups = [];
+    this.particles = [];
+    this.pendingSpawns = [];
+    this.flashLight.intensity = 0;
+    this.laserLight.intensity = 0;
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+  }
+
+  private readonly onResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const k = e.key.toLowerCase();
+    this.keys.add(k);
+    if (this.mode === 'playing') {
+      if (k === '1' || k === 'q') this.activateShield();
+      else if (k === '2' || k === 'e') this.activateLaser();
+      else if (k === '3' || k === 'r') this.activateMegaBomb();
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+        e.preventDefault();
+      }
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        this.usePointerControl = false;
+      }
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.key.toLowerCase());
+  };
+
+  private screenToGround(clientX: number, clientY: number): { x: number; z: number } | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, this.rayHit)) {
+      return { x: this.rayHit.x, z: this.rayHit.z };
+    }
+    return null;
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    this.audio.unlock();
+    if (this.mode !== 'playing') return;
+    const hit = this.screenToGround(e.clientX, e.clientY);
+    if (!hit) return;
+    this.pointerDown = true;
+    this.pointerActive = true;
+    this.usePointerControl = true;
+    this.pointerWorldX = hit.x;
+    this.pointerWorldZ = hit.z;
+    this.dragStartWorldX = hit.x;
+    this.dragStartWorldZ = hit.z;
+    this.dragShipStartX = this.playerX;
+    this.dragShipStartZ = this.playerZ;
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.mode !== 'playing') return;
+    const isTouch = e.pointerType === 'touch';
+    if (!this.pointerDown && (this.controlMode === 'drag' || isTouch)) return;
+    const hit = this.screenToGround(e.clientX, e.clientY);
+    if (!hit) return;
+    this.pointerActive = true;
+    this.usePointerControl = true;
+    if (this.controlMode === 'drag' || isTouch) {
+      this.pointerWorldX = this.dragShipStartX + (hit.x - this.dragStartWorldX) * 1.15;
+      this.pointerWorldZ = this.dragShipStartZ + (hit.z - this.dragStartWorldZ) * 1.15;
+    } else {
+      this.pointerWorldX = hit.x;
+      this.pointerWorldZ = hit.z;
+    }
+  };
+
+  private readonly onPointerUp = (): void => {
+    this.pointerDown = false;
+  };
+
+  private readonly loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+
+    if (this.mode === 'hangar') {
+      this.updateHangar(dt);
+    } else if (this.mode === 'playing') {
+      this.updateCombat(dt);
+    } else if (this.mode === 'debrief') {
+      this.env.update(dt, 4.5);
+      this.updateParticles(dt);
+    }
+
+    this.composer.render();
+  };
+
+  private updateHangar(dt: number): void {
+    this.hangarTime += dt;
+    this.env.update(dt, 4.2);
+
+    // Position starfighter prominently in the open left-center of the hangar viewport
+    const desktopOffset = window.innerWidth > 900 ? -1.45 : 0;
+    this.playerModel.group.position.set(
+      desktopOffset,
+      Math.sin(this.hangarTime * 1.8) * 0.22,
+      0
+    );
+    this.playerModel.group.rotation.y = Math.sin(this.hangarTime * 0.45) * 0.55 + 0.35;
+    this.playerModel.group.rotation.z = Math.sin(this.hangarTime * 1.1) * 0.14;
+    this.playerModel.group.rotation.x = Math.cos(this.hangarTime * 0.9) * 0.05;
+
+    // Gentle thruster pulse
+    for (const t of this.playerModel.thrusters) {
+      const pulse = 0.85 + Math.sin(this.hangarTime * 22 + t.position.x) * 0.18;
+      t.scale.set(1, pulse, 1);
+    }
+
+    // Heroic 3/4 orbital camera
+    const targetCamPos = new THREE.Vector3(desktopOffset + 3.4, 3.2, 5.8);
+    this.camera.position.lerp(targetCamPos, Math.min(1, dt * 4));
+    this.camera.lookAt(desktopOffset + 0.3, 0.05, -0.2);
+    this.updateParticles(dt);
+  }
+
+  private updateCombat(dt: number): void {
+    this.missionTime += dt;
+    this.env.update(dt, this.boss ? 6.5 : 10.5);
+
+    this.updatePlayer(dt);
+    this.processSpawnQueue();
+    this.updateWeapons(dt);
+    this.updateProjectiles(dt);
+    this.updateEnemies(dt);
+    this.updateBoss(dt);
+    this.updateStars(dt);
+    this.updateAstronauts(dt);
+    this.updatePickups(dt);
+    this.updateParticles(dt);
+
+    // Dynamic lights decay
+    if (this.flashLight.intensity > 0.05) {
+      this.flashLight.intensity = Math.max(0, this.flashLight.intensity - dt * 28);
+    }
+    if (this.laserTimer > 0) {
+      this.laserLight.intensity = 6 + Math.sin(this.missionTime * 40) * 1.5;
+      this.laserLight.position.set(this.playerX, 1.5, this.playerZ - 6);
+    } else {
+      this.laserLight.intensity = 0;
+    }
+
+    // Angled top-down Sky Force Reloaded camera with subtle follow & screen shake
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.4);
+    const shakeX = (Math.random() - 0.5) * this.screenShake * 0.9;
+    const shakeZ = (Math.random() - 0.5) * this.screenShake * 0.9;
+
+    const targetCamX = this.playerX * 0.16 + shakeX;
+    const targetCamY = 23.8;
+    const targetCamZ = 11.4 + shakeZ;
+    this.camera.position.lerp(new THREE.Vector3(targetCamX, targetCamY, targetCamZ), Math.min(1, dt * 7));
+    this.camera.lookAt(this.playerX * 0.08, 0, -1.6);
+
+    // Emit HUD at ~20Hz to keep DOM super light
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.05) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private updatePlayer(dt: number): void {
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
+    if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    if (this.laserTimer > 0) this.laserTimer = Math.max(0, this.laserTimer - dt);
+
+    // Keyboard input
+    let kx = 0;
+    let kz = 0;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1;
+    if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
+
+    const prevX = this.playerX;
+    const prevZ = this.playerZ;
+
+    if (kx !== 0 || kz !== 0) {
+      const len = Math.hypot(kx, kz);
+      this.playerX += (kx / len) * this.stats.speed * dt;
+      this.playerZ += (kz / len) * this.stats.speed * dt;
+    } else if (this.usePointerControl && this.pointerActive) {
+      const followRate = Math.min(1, dt * 15);
+      this.playerX += (this.pointerWorldX - this.playerX) * followRate;
+      this.playerZ += (this.pointerWorldZ - this.playerZ) * followRate;
+    }
+
+    this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX));
+    this.playerZ = Math.max(ARENA_Z_MIN, Math.min(ARENA_Z_MAX, this.playerZ));
+
+    this.playerVx = (this.playerX - prevX) / dt;
+    this.playerVz = (this.playerZ - prevZ) / dt;
+
+    // Update ship 3D transform with realistic banking & pitch!
+    this.playerModel.group.position.set(this.playerX, 0, this.playerZ);
+    const targetBank = Math.max(-0.55, Math.min(0.55, -this.playerVx * 0.038));
+    const targetPitch = Math.max(-0.2, Math.min(0.2, -this.playerVz * 0.014));
+    this.playerModel.group.rotation.z += (targetBank - this.playerModel.group.rotation.z) * Math.min(1, dt * 12);
+    this.playerModel.group.rotation.x += (targetPitch - this.playerModel.group.rotation.x) * Math.min(1, dt * 12);
+    this.playerModel.group.rotation.y = 0;
+
+    // Blink during invulnerability
+    if (this.invulnTimer > 0 && this.shieldTimer <= 0) {
+      this.playerModel.group.visible = Math.floor(this.invulnTimer * 18) % 2 === 0;
+    } else {
+      this.playerModel.group.visible = true;
+    }
+
+    // Thruster exhaust flicker
+    const thrustBoost = this.playerVz < -1 ? 1.3 : 1.0;
+    for (const t of this.playerModel.thrusters) {
+      t.scale.set(1, (0.88 + Math.random() * 0.34) * thrustBoost, 1);
+    }
+
+    // Shield dome animation
+    this.playerModel.shieldMesh.visible = this.shieldTimer > 0;
+    if (this.shieldTimer > 0) {
+      this.playerModel.shieldMesh.rotation.y += dt * 2.2;
+      this.playerModel.shieldMesh.rotation.x += dt * 1.1;
+      const fadeScale = this.shieldTimer < 0.7 ? 0.85 + Math.sin(this.shieldTimer * 28) * 0.12 : 1;
+      this.playerModel.shieldMesh.scale.setScalar(fadeScale);
+    }
+
+    // Orbital laser beam
+    this.playerModel.laserBeamGroup.visible = this.laserTimer > 0;
+    if (this.laserTimer > 0) {
+      const pulse = 0.88 + Math.sin(this.missionTime * 48) * 0.16;
+      this.playerModel.laserBeamGroup.scale.set(pulse, pulse, 1);
+      this.applyLaserDamage(dt);
+    }
+  }
+
+  private applyLaserDamage(dt: number): void {
+    const dps = this.stats.laserDps;
+    const beamHalfWidth = 1.15;
+    this.laserDamageTick += dt;
+    const emitSparks = this.laserDamageTick >= 0.06;
+    if (emitSparks) this.laserDamageTick = 0;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.z < this.playerZ - 0.3 && Math.abs(e.x - this.playerX) < beamHalfWidth + e.radius) {
+        this.damageEnemy(e, dps * dt);
+        if (emitSparks) this.spawnSpark(e.x, e.z + 0.4, 0x7dd3fc, 2);
+      }
+    }
+
+    if (this.boss && !this.boss.dying) {
+      for (const sp of this.boss.subParts) {
+        if (!sp.alive) continue;
+        const wx = this.boss.x + sp.localOffset.x;
+        const wz = this.boss.z + sp.localOffset.z;
+        if (wz < this.playerZ && Math.abs(wx - this.playerX) < beamHalfWidth + 1.1) {
+          this.damageBossSubPart(this.boss, sp, dps * dt);
+          if (emitSparks) this.spawnSpark(wx, wz + 0.8, 0x7dd3fc, 2);
+        }
+      }
+      if (this.boss.z < this.playerZ && Math.abs(this.boss.x - this.playerX) < beamHalfWidth + 2.2) {
+        this.damageBossCore(this.boss, dps * dt);
+        if (emitSparks) this.spawnSpark(this.playerX, this.boss.z + 1.4, 0x7dd3fc, 3);
+      }
+    }
+  }
+
+  private updateWeapons(dt: number): void {
+    if (this.missionEnding) return;
+    const rateBoost = this.overdriveTimer > 0 ? 1.45 : 1.0;
+
+    // Main Cannons
+    this.mainFireTimer -= dt * rateBoost;
+    if (this.mainFireTimer <= 0) {
+      this.mainFireTimer = this.stats.mainFireInterval;
+      this.fireMainCannon();
+    }
+
+    // Wing Cannons
+    if (this.stats.wingLevel > 0) {
+      this.wingFireTimer -= dt * rateBoost;
+      if (this.wingFireTimer <= 0) {
+        this.wingFireTimer = Math.max(0.16, 0.34 - this.stats.wingLevel * 0.032);
+        this.fireWingCannons();
+      }
+    }
+
+    // Homing Missiles
+    if (this.stats.missileLevel > 0) {
+      this.missileTimer -= dt;
+      if (this.missileTimer <= 0) {
+        this.missileTimer = this.stats.missileInterval;
+        this.fireMissiles();
+      }
+    }
+  }
+
+  private fireMainCannon(): void {
+    const dmg = this.stats.mainDamage * (this.overdriveTimer > 0 ? 1.2 : 1.0);
+    const mat = this.overdriveTimer > 0 ? this.overdriveBoltMat : this.playerBoltMat;
+    const barrels = this.stats.mainBarrels;
+    const offsets =
+      barrels === 4
+        ? [-0.54, -0.18, 0.18, 0.54]
+        : barrels === 3
+          ? [-0.42, 0, 0.42]
+          : [-0.28, 0.28];
+
+    for (const ox of offsets) {
+      this.spawnProjectile({
+        x: this.playerX + ox,
+        z: this.playerZ - 1.15,
+        vx: ox * 0.35,
+        vz: -34,
+        damage: dmg,
+        radius: 0.24,
+        fromPlayer: true,
+        homing: false,
+        mesh: this.makeBoltMesh(mat, 1.0),
+      });
+    }
+    this.audio.playPlayerShot(this.overdriveTimer > 0);
+  }
+
+  private fireWingCannons(): void {
+    const dmg = this.stats.wingDamage;
+    for (const side of [-1, 1]) {
+      this.spawnProjectile({
+        x: this.playerX + side * 1.1,
+        z: this.playerZ - 0.3,
+        vx: side * 6.5,
+        vz: -29,
+        damage: dmg,
+        radius: 0.22,
+        fromPlayer: true,
+        homing: false,
+        mesh: this.makeBoltMesh(this.wingBoltMat, 0.85, side * -0.22),
+      });
+    }
+  }
+
+  private fireMissiles(): void {
+    const count = this.stats.missileCount;
+    const sides = count === 2 ? [-1, 1] : [Math.random() < 0.5 ? -1 : 1];
+    for (const side of sides) {
+      const mesh = new THREE.Mesh(this.missileGeo, this.missileMat);
+      mesh.rotation.x = -Math.PI / 2;
+      this.spawnProjectile({
+        x: this.playerX + side * 1.25,
+        z: this.playerZ - 0.1,
+        vx: side * 4.5,
+        vz: -16,
+        damage: this.stats.missileDamage,
+        radius: 0.38,
+        fromPlayer: true,
+        homing: true,
+        mesh,
+      });
+    }
+    this.audio.playMissile();
+  }
+
+  private makeBoltMesh(mat: THREE.Material, scale = 1, rotY = 0): THREE.Mesh {
+    const m = new THREE.Mesh(this.playerBoltGeo, mat);
+    m.rotation.x = Math.PI / 2;
+    m.rotation.y = rotY;
+    m.scale.setScalar(scale);
+    return m;
+  }
+
+  private spawnProjectile(opts: {
+    x: number;
+    z: number;
+    vx: number;
+    vz: number;
+    damage: number;
+    radius: number;
+    fromPlayer: boolean;
+    homing: boolean;
+    mesh: THREE.Mesh;
+  }): void {
+    opts.mesh.position.set(opts.x, 0.08, opts.z);
+    this.worldGroup.add(opts.mesh);
+    this.projectiles.push({ ...opts, life: 4.5 });
+  }
+
+  private spawnEnemyBullet(x: number, z: number, vx: number, vz: number, heavy = false): void {
+    const diff = getDifficultyDef(this.difficulty);
+    const mesh = new THREE.Mesh(this.enemyOrbGeo, heavy ? this.enemyHeavyOrbMat : this.enemyOrbMat);
+    if (heavy) mesh.scale.setScalar(1.3);
+    this.spawnProjectile({
+      x,
+      z,
+      vx: vx * diff.enemyBulletSpeedMult,
+      vz: vz * diff.enemyBulletSpeedMult,
+      damage: heavy ? 22 : 14,
+      radius: heavy ? 0.34 : 0.25,
+      fromPlayer: false,
+      homing: false,
+      mesh,
+    });
+  }
+
+  private processSpawnQueue(): void {
+    // Show boss warning 2.4s ahead of boss arrival
+    if (!this.bossWarningShown && this.missionTime >= this.bossSpawnTime - 2.4) {
+      this.bossWarningShown = true;
+      const stageDef = getStageDef(this.stageId);
+      this.audio.playBossWarning();
+      this.callbacks.onBossWarning(stageDef.bossName, stageDef.bossSubtitle);
+    }
+
+    while (this.pendingSpawns.length > 0 && this.pendingSpawns[0].time <= this.missionTime) {
+      const next = this.pendingSpawns.shift()!;
+      const ev = next.event;
+      if (ev.type === 'astronaut') {
+        this.spawnAstronaut(ev.astronautX ?? 0);
+      } else if (ev.type === 'boss') {
+        this.spawnBoss();
+      } else if (ev.enemyKind) {
+        const startX = (ev.startX ?? 0) + next.offsetX;
+        this.spawnEnemy(
+          ev.enemyKind,
+          startX,
+          ev.pattern ?? 'straight',
+          ev.speed ?? 5,
+          ev.hpMult ?? 1,
+          next.squadId
+        );
+      }
+    }
+  }
+
+  private spawnEnemy(
+    kind: EnemyKind,
+    startX: number,
+    pattern: MovementPattern,
+    speed: number,
+    hpMult: number,
+    squadId: number | null
+  ): void {
+    const diff = getDifficultyDef(this.difficulty);
+    const model = createEnemyModel(kind);
+    const baseHp: Record<EnemyKind, number> = {
+      scout: 22,
+      interceptor: 46,
+      turret: 70,
+      frigate: 185,
+      mine: 38,
+    };
+    const radiusMap: Record<EnemyKind, number> = {
+      scout: 0.78,
+      interceptor: 0.95,
+      turret: 1.05,
+      frigate: 1.55,
+      mine: 0.82,
+    };
+    const scoreMap: Record<EnemyKind, number> = {
+      scout: 120,
+      interceptor: 240,
+      turret: 320,
+      frigate: 750,
+      mine: 200,
+    };
+    const starsMap: Record<EnemyKind, number> = {
+      scout: 2,
+      interceptor: 4,
+      turret: 5,
+      frigate: 11,
+      mine: 3,
+    };
+
+    const maxHp = Math.round(baseHp[kind] * hpMult * diff.enemyHpMult);
+    const spawnZ = -15.5;
+    model.group.position.set(startX, 0, spawnZ);
+
+    // Floating 3D HP bar for heavy enemies (frigates & turrets)
+    let hpBarGroup: THREE.Group | undefined;
+    let hpBarFill: THREE.Mesh | undefined;
+    if (kind === 'frigate' || kind === 'turret') {
+      hpBarGroup = new THREE.Group();
+      const bg = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.8, 0.16),
+        new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide })
+      );
+      hpBarFill = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.74, 0.11),
+        new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide })
+      );
+      hpBarFill.position.z = 0.01;
+      hpBarGroup.add(bg, hpBarFill);
+      hpBarGroup.rotation.x = -Math.PI / 3;
+      hpBarGroup.position.set(0, 1.35, -0.9);
+      hpBarGroup.visible = false;
+      model.group.add(hpBarGroup);
+    }
+
+    this.worldGroup.add(model.group);
+    this.enemiesSpawned++;
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      kind,
+      mesh: model.group,
+      turretHead: model.turretHead,
+      spinPart: model.spinPart,
+      hpBarGroup,
+      hpBarFill,
+      x: startX,
+      z: spawnZ,
+      startX,
+      hp: maxHp,
+      maxHp,
+      radius: radiusMap[kind],
+      pattern,
+      speed,
+      age: 0,
+      fireCooldown: kind === 'scout' ? 1.3 + Math.random() * 0.7 : 0.9 + Math.random() * 0.5,
+      scoreValue: scoreMap[kind],
+      starCount: starsMap[kind],
+      squadId,
+      hitFlash: 0,
+      hoverTargetZ: -5.2 - Math.random() * 2.2,
+    });
+  }
+
+  private spawnAstronaut(x: number): void {
+    const handle = createAstronautModel();
+    handle.group.position.set(x, -0.1, -15.2);
+    this.worldGroup.add(handle.group);
+    this.astronauts.push({
+      handle,
+      x,
+      z: -15.2,
+      progress: 0,
+      rescued: false,
+      age: 0,
+    });
+  }
+
+  private spawnBoss(): void {
+    const stageDef = getStageDef(this.stageId);
+    const diff = getDifficultyDef(this.difficulty);
+    const handle = createBossModel(this.stageId);
+    const baseHp = this.stageId === 1 ? 1200 : this.stageId === 2 ? 1850 : 2650;
+    const maxHp = Math.round(baseHp * diff.enemyHpMult);
+
+    handle.group.position.set(0, 0.1, -19.5);
+    this.worldGroup.add(handle.group);
+
+    const subParts: BossSubPartRuntime[] = handle.subParts.map((sp) => ({
+      id: sp.id,
+      mesh: sp.mesh,
+      localOffset: sp.localOffset.clone(),
+      hp: Math.round(maxHp * 0.24),
+      maxHp: Math.round(maxHp * 0.24),
+      alive: true,
+      fireTimer: 1.4,
+    }));
+
+    this.enemiesSpawned++;
+    this.boss = {
+      stageId: this.stageId,
+      name: stageDef.bossName,
+      subtitle: stageDef.bossSubtitle,
+      handle,
+      x: 0,
+      z: -19.5,
+      targetZ: -6.8,
+      hp: maxHp,
+      maxHp,
+      phase: 1,
+      age: 0,
+      entering: true,
+      dying: false,
+      deathTimer: 0,
+      subParts,
+      volleyTimer: 1.8,
+      spiralAngle: 0,
+      beamCycleTimer: 4.5,
+      beamState: 'idle',
+      beamStateTimer: 0,
+      beamHitCooldown: 0,
+    };
+
+    this.audio.setMusicMode('boss');
+    this.emitHud();
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+
+      if (p.homing) {
+        const target = this.findNearestEnemyTarget(p.x, p.z);
+        if (target) {
+          const dx = target.x - p.x;
+          const dz = target.z - p.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const desiredVx = (dx / dist) * 23;
+          const desiredVz = (dz / dist) * 23;
+          p.vx += (desiredVx - p.vx) * Math.min(1, dt * 7.5);
+          p.vz += (desiredVz - p.vz) * Math.min(1, dt * 7.5);
+          p.mesh.rotation.z = -Math.atan2(p.vx, -p.vz);
+        }
+        // Subtle exhaust trail spark
+        if (Math.random() < 0.45) {
+          this.spawnSpark(p.x, p.z + 0.25, 0xfde047, 1);
+        }
+      }
+
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      p.mesh.position.set(p.x, 0.08, p.z);
+
+      let remove = p.life <= 0 || Math.abs(p.x) > 13.5 || p.z < -19 || p.z > 14.5;
+
+      if (!remove && p.fromPlayer) {
+        // Check enemies
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const e = this.enemies[j];
+          const hitDist = p.radius + e.radius;
+          if (Math.hypot(p.x - e.x, p.z - e.z) <= hitDist) {
+            this.damageEnemy(e, p.damage);
+            this.spawnSpark(p.x, p.z, 0x7dd3fc, 2);
+            remove = true;
+            break;
+          }
+        }
+        // Check boss
+        if (!remove && this.boss && !this.boss.dying) {
+          for (const sp of this.boss.subParts) {
+            if (!sp.alive) continue;
+            const wx = this.boss.x + sp.localOffset.x;
+            const wz = this.boss.z + sp.localOffset.z;
+            if (Math.hypot(p.x - wx, p.z - wz) <= p.radius + 1.15) {
+              this.damageBossSubPart(this.boss, sp, p.damage);
+              this.spawnSpark(p.x, p.z, 0xfbbf24, 2);
+              remove = true;
+              break;
+            }
+          }
+          if (!remove && Math.hypot(p.x - this.boss.x, p.z - this.boss.z) <= p.radius + 2.35) {
+            this.damageBossCore(this.boss, p.damage);
+            this.spawnSpark(p.x, p.z, 0xf97316, 2);
+            remove = true;
+          }
+        }
+      } else if (!remove && !p.fromPlayer && !this.missionEnding) {
+        const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
+        if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
+          this.damagePlayer(p.damage);
+          this.spawnSpark(p.x, p.z, 0xf97316, 4);
+          remove = true;
+        }
+      }
+
+      if (remove) {
+        this.worldGroup.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private findNearestEnemyTarget(x: number, z: number): { x: number; z: number } | null {
+    let best: { x: number; z: number } | null = null;
+    let bestDist = Infinity;
+    for (const e of this.enemies) {
+      if (e.z < -13.5 || e.z > 10) continue;
+      const d = Math.hypot(e.x - x, e.z - z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { x: e.x, z: e.z };
+      }
+    }
+    if (this.boss && !this.boss.dying) {
+      for (const sp of this.boss.subParts) {
+        if (!sp.alive) continue;
+        const wx = this.boss.x + sp.localOffset.x;
+        const wz = this.boss.z + sp.localOffset.z;
+        const d = Math.hypot(wx - x, wz - z);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { x: wx, z: wz };
+        }
+      }
+      const bd = Math.hypot(this.boss.x - x, this.boss.z - z);
+      if (bd < bestDist) {
+        best = { x: this.boss.x, z: this.boss.z };
+      }
+    }
+    return best;
+  }
+
+  private updateEnemies(dt: number): void {
+    const diff = getDifficultyDef(this.difficulty);
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      e.age += dt;
+
+      // Movement choreography
+      const prevX = e.x;
+      if (e.pattern === 'straight') {
+        e.z += e.speed * dt;
+      } else if (e.pattern === 'sine') {
+        e.z += e.speed * dt;
+        e.x = e.startX + Math.sin(e.age * 2.4) * 3.0;
+      } else if (e.pattern === 'swoopRight') {
+        e.z += e.speed * dt;
+        e.x = e.startX + Math.sin(Math.min(Math.PI, e.age * 0.95)) * 8.5;
+      } else if (e.pattern === 'swoopLeft') {
+        e.z += e.speed * dt;
+        e.x = e.startX - Math.sin(Math.min(Math.PI, e.age * 0.95)) * 8.5;
+      } else if (e.pattern === 'hover') {
+        if (e.z < e.hoverTargetZ) {
+          e.z += e.speed * 1.4 * dt;
+        } else if (e.age > 11.5) {
+          e.z += e.speed * 1.15 * dt;
+        } else {
+          e.x = e.startX + Math.sin(e.age * 1.1) * 2.4;
+        }
+      } else if (e.pattern === 'lunge') {
+        e.z += e.speed * dt;
+        const dx = this.playerX - e.x;
+        e.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 3.1);
+      }
+
+      e.x = Math.max(-9.2, Math.min(9.2, e.x));
+      e.mesh.position.set(e.x, 0, e.z);
+
+      // Bank flying enemies
+      if (e.kind !== 'turret' && e.kind !== 'mine') {
+        const vx = (e.x - prevX) / dt;
+        e.mesh.rotation.z = Math.max(-0.5, Math.min(0.5, -vx * 0.05));
+      }
+      if (e.turretHead) {
+        e.turretHead.rotation.y = Math.atan2(this.playerX - e.x, this.playerZ - e.z);
+      }
+      if (e.spinPart) {
+        e.spinPart.rotation.y += dt * 3.2;
+        e.spinPart.rotation.x += dt * 1.5;
+      }
+
+      // Hit punch recovery
+      if (e.hitFlash > 0) {
+        e.hitFlash = Math.max(0, e.hitFlash - dt);
+        const s = 1 + e.hitFlash * 0.55;
+        e.mesh.scale.setScalar(s);
+      } else {
+        e.mesh.scale.setScalar(1);
+      }
+
+      // Enemy firing
+      if (e.z > -12.5 && e.z < 7.0) {
+        e.fireCooldown -= dt * diff.enemyFireMult;
+        if (e.fireCooldown <= 0) {
+          this.fireEnemyWeapon(e);
+        }
+      }
+
+      // Collision with player ship
+      if (!this.missionEnding) {
+        const colR = e.radius + (this.shieldTimer > 0 ? 1.5 : 0.65);
+        if (Math.hypot(e.x - this.playerX, e.z - this.playerZ) <= colR) {
+          if (this.shieldTimer > 0) {
+            this.damageEnemy(e, 999);
+            continue;
+          } else {
+            this.damagePlayer(28);
+            this.damageEnemy(e, 60);
+            if (!this.enemies.includes(e)) continue;
+          }
+        }
+      }
+
+      // Cleanup off-screen
+      if (e.z > 13.5) {
+        this.worldGroup.remove(e.mesh);
+        this.enemies.splice(i, 1);
+      }
+    }
+  }
+
+  private fireEnemyWeapon(e: EnemyEntity): void {
+    const dx = this.playerX - e.x;
+    const dz = this.playerZ - e.z;
+    const dist = Math.hypot(dx, dz) || 1;
+
+    if (e.kind === 'scout') {
+      e.fireCooldown = 2.4;
+      this.spawnEnemyBullet(e.x, e.z + 0.6, (dx / dist) * 8.2, (dz / dist) * 8.2);
+    } else if (e.kind === 'interceptor') {
+      e.fireCooldown = 1.65;
+      const baseAngle = Math.atan2(dx, dz);
+      for (const delta of [-0.14, 0.14]) {
+        const a = baseAngle + delta;
+        this.spawnEnemyBullet(e.x, e.z + 0.8, Math.sin(a) * 9.5, Math.cos(a) * 9.5);
+      }
+    } else if (e.kind === 'turret') {
+      e.fireCooldown = 1.55;
+      this.spawnEnemyBullet(e.x, e.z + 0.4, (dx / dist) * 9.2, (dz / dist) * 9.2, true);
+    } else if (e.kind === 'frigate') {
+      e.fireCooldown = 1.85;
+      const baseAngle = Math.atan2(dx, dz);
+      for (const delta of [-0.34, -0.17, 0, 0.17, 0.34]) {
+        const a = baseAngle + delta;
+        this.spawnEnemyBullet(e.x, e.z + 1.2, Math.sin(a) * 8.8, Math.cos(a) * 8.8, delta === 0);
+      }
+    } else if (e.kind === 'mine') {
+      e.fireCooldown = 2.0;
+      const count = 6;
+      for (let k = 0; k < count; k++) {
+        const a = (k / count) * Math.PI * 2 + e.age;
+        this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * 7.2, Math.cos(a) * 7.2);
+      }
+    }
+  }
+
+  private damageEnemy(e: EnemyEntity, dmg: number): void {
+    e.hp -= dmg;
+    e.hitFlash = 0.1;
+    this.audio.playEnemyHit();
+
+    if (e.hpBarGroup && e.hpBarFill) {
+      e.hpBarGroup.visible = true;
+      const ratio = Math.max(0.01, e.hp / e.maxHp);
+      e.hpBarFill.scale.x = ratio;
+      e.hpBarFill.position.x = -(1 - ratio) * 0.87;
+    }
+
+    if (e.hp <= 0) {
+      const idx = this.enemies.indexOf(e);
+      if (idx !== -1) {
+        this.enemies.splice(idx, 1);
+      }
+      this.worldGroup.remove(e.mesh);
+      this.enemiesKilled++;
+      const diff = getDifficultyDef(this.difficulty);
+      this.score += Math.round(e.scoreValue * diff.scoreMult);
+
+      const big = e.kind === 'frigate' || e.kind === 'turret';
+      this.spawnExplosion(e.x, e.z, big ? 0xf97316 : 0xfbbf24, big ? 1.55 : 1.0, true);
+      this.audio.playExplosion(big ? 'medium' : 'small');
+      if (big) this.screenShake = Math.max(this.screenShake, 0.32);
+
+      // Burst into spinning 3D golden stars!
+      this.spawnStarBurst(e.x, e.z, e.starCount);
+
+      // Check full squadron wipe bonus
+      if (e.squadId !== null) {
+        const rem = (this.squadRemaining.get(e.squadId) ?? 1) - 1;
+        this.squadRemaining.set(e.squadId, rem);
+        if (rem === 0) {
+          this.score += Math.round(500 * diff.scoreMult);
+          this.spawnStarBurst(e.x, e.z, 6);
+          this.emitWorldCallout('SQUAD WIPED! +500', e.x, e.z, 'gold');
+          if (Math.random() < 0.65) {
+            this.spawnRandomPickup(e.x, e.z);
+          }
+        }
+      } else if (e.kind === 'frigate') {
+        this.spawnRandomPickup(e.x, e.z);
+      }
+    }
+  }
+
+  private updateBoss(dt: number): void {
+    const b = this.boss;
+    if (!b) return;
+    b.age += dt;
+
+    for (const spin of b.handle.spinParts) {
+      spin.rotation.y += dt * (b.phase === 2 ? 2.4 : 1.2);
+    }
+
+    if (b.dying) {
+      b.deathTimer -= dt;
+      if (Math.random() < dt * 11) {
+        this.spawnExplosion(
+          b.x + (Math.random() - 0.5) * 6.5,
+          b.z + (Math.random() - 0.5) * 3.5,
+          Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
+          1.4,
+          true
+        );
+        this.audio.playExplosion('medium');
+        this.screenShake = Math.max(this.screenShake, 0.45);
+      }
+      if (b.deathTimer <= 0) {
+        this.spawnExplosion(b.x, b.z, 0xfef08a, 3.2, true);
+        this.spawnShockwave(b.x, b.z, 0xf97316, 18);
+        this.audio.playExplosion('boss');
+        this.spawnStarBurst(b.x, b.z, 28);
+        this.worldGroup.remove(b.handle.group);
+        this.boss = null;
+        this.enemiesKilled++;
+        this.score += Math.round(3500 * this.stageId * getDifficultyDef(this.difficulty).scoreMult);
+        this.finishMission(true);
+      }
+      return;
+    }
+
+    // Entrance glide
+    if (b.entering) {
+      b.z += (b.targetZ - b.z) * Math.min(1, dt * 2.2);
+      if (Math.abs(b.z - b.targetZ) < 0.25) {
+        b.entering = false;
+      }
+      b.handle.group.position.set(b.x, 0.1, b.z);
+      return;
+    }
+
+    // Horizontal patrol (pauses while firing hyper-beam!)
+    const swaySpeed = b.phase === 2 ? 1.05 : 0.65;
+    if (b.beamState !== 'firing') {
+      b.x = Math.sin(b.age * swaySpeed) * 4.4;
+    }
+    b.handle.group.position.set(b.x, 0.1, b.z + Math.sin(b.age * 1.4) * 0.4);
+
+    const diff = getDifficultyDef(this.difficulty);
+
+    // Destructible sub-part firing
+    for (const sp of b.subParts) {
+      if (!sp.alive) continue;
+      sp.fireTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.3 : 1);
+      if (sp.fireTimer <= 0) {
+        sp.fireTimer = b.stageId === 3 ? 1.5 : 1.95;
+        const wx = b.x + sp.localOffset.x;
+        const wz = b.z + sp.localOffset.z + 1.2;
+        const dx = this.playerX - wx;
+        const dz = this.playerZ - wz;
+        const base = Math.atan2(dx, dz);
+        const fan = b.phase === 2 ? [-0.22, 0, 0.22] : [-0.12, 0.12];
+        for (const off of fan) {
+          this.spawnEnemyBullet(wx, wz, Math.sin(base + off) * 9.4, Math.cos(base + off) * 9.4);
+        }
+      }
+    }
+
+    // Central core bullet pattern
+    b.volleyTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.35 : 1);
+    if (b.volleyTimer <= 0) {
+      b.volleyTimer = b.stageId === 2 ? 0.55 : 1.35;
+      if (b.stageId === 2) {
+        // Kronos spiral pattern
+        b.spiralAngle += 0.42;
+        const arms = b.phase === 2 ? 6 : 4;
+        for (let k = 0; k < arms; k++) {
+          const a = b.spiralAngle + (k / arms) * Math.PI * 2;
+          this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.2, Math.cos(a) * 8.2, k % 2 === 0);
+        }
+      } else {
+        // Fan barrage
+        const count = b.phase === 2 ? 7 : 5;
+        for (let k = 0; k < count; k++) {
+          const a = ((k / (count - 1)) - 0.5) * 1.35;
+          this.spawnEnemyBullet(b.x, b.z + 1.8, Math.sin(a) * 9.2, Math.cos(a) * 9.2, k === Math.floor(count / 2));
+        }
+      }
+    }
+
+    // Telegraphed Hyper-Beam Attack Cycle
+    if (b.beamHitCooldown > 0) b.beamHitCooldown -= dt;
+    if (b.beamState === 'idle') {
+      b.beamCycleTimer -= dt * (b.phase === 2 ? 1.45 : 1.0);
+      if (b.beamCycleTimer <= 0) {
+        b.beamState = 'telegraph';
+        b.beamStateTimer = 1.05;
+        for (const t of b.handle.telegraphLines) t.visible = true;
+      }
+    } else if (b.beamState === 'telegraph') {
+      b.beamStateTimer -= dt;
+      const blink = Math.floor(b.beamStateTimer * 18) % 2 === 0;
+      for (const t of b.handle.telegraphLines) t.visible = blink;
+      if (b.beamStateTimer <= 0) {
+        b.beamState = 'firing';
+        b.beamStateTimer = 1.35;
+        for (const t of b.handle.telegraphLines) t.visible = false;
+        for (const bm of b.handle.beamMeshes) bm.visible = true;
+        this.audio.playLaserActivate();
+        this.screenShake = Math.max(this.screenShake, 0.35);
+      }
+    } else if (b.beamState === 'firing') {
+      b.beamStateTimer -= dt;
+      const pulse = 0.88 + Math.sin(this.missionTime * 42) * 0.16;
+      for (const bm of b.handle.beamMeshes) {
+        bm.scale.set(pulse, 1, pulse);
+        const beamWorldX = b.x + bm.position.x;
+        if (
+          !this.missionEnding &&
+          this.playerZ > b.z + 1.5 &&
+          Math.abs(this.playerX - beamWorldX) < 1.05 &&
+          b.beamHitCooldown <= 0
+        ) {
+          b.beamHitCooldown = 0.35;
+          this.damagePlayer(20);
+        }
+      }
+      if (b.beamStateTimer <= 0) {
+        b.beamState = 'idle';
+        b.beamCycleTimer = b.phase === 2 ? 4.2 : 5.6;
+        for (const bm of b.handle.beamMeshes) bm.visible = false;
+      }
+    }
+  }
+
+  private damageBossSubPart(b: BossEntity, sp: BossSubPartRuntime, dmg: number): void {
+    sp.hp -= dmg;
+    b.hp = Math.max(1, b.hp - dmg * 0.45);
+    this.audio.playEnemyHit();
+    if (sp.hp <= 0 && sp.alive) {
+      sp.alive = false;
+      sp.mesh.visible = false;
+      const wx = b.x + sp.localOffset.x;
+      const wz = b.z + sp.localOffset.z;
+      this.spawnExplosion(wx, wz, 0xf97316, 1.9, true);
+      this.audio.playExplosion('medium');
+      this.screenShake = Math.max(this.screenShake, 0.55);
+      this.spawnStarBurst(wx, wz, 10);
+      this.spawnRandomPickup(wx, wz);
+      this.emitWorldCallout('TURRET DESTROYED!', wx, wz, 'gold');
+    }
+  }
+
+  private damageBossCore(b: BossEntity, dmg: number): void {
+    b.hp -= dmg;
+    this.audio.playEnemyHit();
+
+    if (b.phase === 1 && b.hp <= b.maxHp * 0.5) {
+      b.phase = 2;
+      this.spawnShockwave(b.x, b.z, 0xf43f5e, 14);
+      this.audio.playBossWarning();
+      this.emitWorldCallout('BOSS PHASE 2!', b.x, b.z + 1.5, 'red');
+    }
+
+    if (b.hp <= 0 && !b.dying) {
+      b.hp = 0;
+      b.dying = true;
+      b.deathTimer = 1.45;
+      for (const t of b.handle.telegraphLines) t.visible = false;
+      for (const bm of b.handle.beamMeshes) bm.visible = false;
+      // Clear enemy bullets on boss kill for fair celebration
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        if (!this.projectiles[i].fromPlayer) {
+          this.worldGroup.remove(this.projectiles[i].mesh);
+          this.projectiles.splice(i, 1);
+        }
+      }
+      this.emitWorldCallout('BOSS DESTROYED!', b.x, b.z, 'gold');
+    }
+  }
+
+  private damagePlayer(amount: number): void {
+    if (this.missionEnding || this.invulnTimer > 0) return;
+    if (this.shieldTimer > 0) {
+      this.audio.playPlayerHit(true);
+      this.screenShake = Math.max(this.screenShake, 0.16);
+      return;
+    }
+
+    this.hp = Math.max(0, this.hp - amount);
+    this.untouched = false;
+    this.invulnTimer = 0.65;
+    this.screenShake = Math.max(this.screenShake, 0.55);
+    this.audio.playPlayerHit(false);
+    this.spawnSpark(this.playerX, this.playerZ, 0xef4444, 8);
+    this.emitHud();
+
+    if (this.hp <= 0) {
+      this.spawnExplosion(this.playerX, this.playerZ, 0x38bdf8, 2.2, true);
+      this.audio.playExplosion('boss');
+      this.playerModel.group.visible = false;
+      this.finishMission(false);
+    }
+  }
+
+  private spawnStarBurst(x: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mesh = createStarMesh();
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.8;
+      mesh.position.set(x, 0.15, z);
+      this.worldGroup.add(mesh);
+      this.stars.push({
+        mesh,
+        x,
+        z,
+        vx: Math.cos(angle) * spd,
+        vz: Math.sin(angle) * spd - 0.8,
+        value: 1,
+        age: 0,
+        magnetized: false,
+      });
+    }
+  }
+
+  private updateStars(dt: number): void {
+    const magR = this.stats.magnetRadius;
+    for (let i = this.stars.length - 1; i >= 0; i--) {
+      const s = this.stars[i];
+      s.age += dt;
+
+      const dx = this.playerX - s.x;
+      const dz = this.playerZ - s.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (!this.missionEnding && dist < magR) {
+        s.magnetized = true;
+      }
+
+      if (s.magnetized && !this.missionEnding) {
+        const pull = 18 + s.age * 8;
+        s.vx = (dx / (dist || 1)) * pull;
+        s.vz = (dz / (dist || 1)) * pull;
+      } else {
+        s.vx *= Math.max(0, 1 - dt * 2.4);
+        s.vz += (3.8 - s.vz) * Math.min(1, dt * 2.2);
+      }
+
+      s.x += s.vx * dt;
+      s.z += s.vz * dt;
+      s.mesh.position.set(s.x, 0.18 + Math.sin(s.age * 7) * 0.12, s.z);
+      s.mesh.rotation.z += dt * 3.2;
+
+      if (!this.missionEnding && dist < 1.05) {
+        this.starsCollected += s.value;
+        this.score += 25;
+        this.audio.playStarPickup();
+        this.worldGroup.remove(s.mesh);
+        this.stars.splice(i, 1);
+        continue;
+      }
+
+      if (s.z > 13.5 || s.age > 16) {
+        this.worldGroup.remove(s.mesh);
+        this.stars.splice(i, 1);
+      }
+    }
+  }
+
+  private updateAstronauts(dt: number): void {
+    for (let i = this.astronauts.length - 1; i >= 0; i--) {
+      const a = this.astronauts[i];
+      a.age += dt;
+      a.z += 2.65 * dt;
+      a.handle.group.position.set(a.x, -0.1, a.z);
+
+      // Pulse beacon ring & wave astronaut
+      const pulse = 1 + Math.sin(a.age * 5.5) * 0.08;
+      a.handle.ringMesh.scale.set(pulse, pulse, 1);
+      a.handle.figure.rotation.y = Math.sin(a.age * 4) * 0.45;
+
+      const dist = Math.hypot(this.playerX - a.x, this.playerZ - a.z);
+      if (!a.rescued && !this.missionEnding && dist < 2.15) {
+        a.progress = Math.min(1, a.progress + dt / 1.15);
+        a.handle.beamMesh.visible = true;
+        a.handle.progressRing.scale.set(a.progress, a.progress, 1);
+        a.handle.figure.position.y = a.progress * 1.1;
+
+        if (a.progress >= 1) {
+          a.rescued = true;
+          this.astronautsRescued++;
+          this.score += Math.round(600 * getDifficultyDef(this.difficulty).scoreMult);
+          this.starsCollected += 8;
+          this.audio.playRescueComplete();
+          this.spawnShockwave(a.x, a.z, 0x4ade80, 5.5);
+          this.emitWorldCallout('ASTRONAUT RESCUED! +8★', a.x, a.z, 'green');
+          this.worldGroup.remove(a.handle.group);
+          this.astronauts.splice(i, 1);
+          this.emitHud();
+          continue;
+        }
+      } else {
+        a.handle.beamMesh.visible = false;
+        a.progress = Math.max(0, a.progress - dt * 0.35);
+        a.handle.progressRing.scale.set(Math.max(0.01, a.progress), Math.max(0.01, a.progress), 1);
+        a.handle.figure.position.y = a.progress * 1.1;
+      }
+
+      if (a.z > 13.5) {
+        this.worldGroup.remove(a.handle.group);
+        this.astronauts.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnRandomPickup(x: number, z: number): void {
+    const roll = Math.random();
+    let kind: PickupKind = 'overdrive';
+    if (this.hp < this.maxHp * 0.65 && roll < 0.42) kind = 'repair';
+    else if (roll < 0.52) kind = 'overdrive';
+    else if (roll < 0.68) kind = 'shield';
+    else if (roll < 0.84) kind = 'laser';
+    else kind = 'bomb';
+
+    const mesh = createPickupMesh(kind);
+    mesh.position.set(x, 0.2, z);
+    this.worldGroup.add(mesh);
+    this.pickups.push({ kind, mesh, x, z, age: 0 });
+  }
+
+  private updatePickups(dt: number): void {
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.age += dt;
+      pk.z += 3.2 * dt;
+      pk.mesh.position.set(pk.x, 0.22 + Math.sin(pk.age * 5) * 0.14, pk.z);
+      pk.mesh.rotation.y += dt * 2.8;
+
+      if (!this.missionEnding && Math.hypot(this.playerX - pk.x, this.playerZ - pk.z) < 1.45) {
+        this.audio.playPowerupPickup();
+        if (pk.kind === 'overdrive') {
+          this.overdriveTimer = 7.5;
+          this.emitWorldCallout('FIRE OVERDRIVE!', pk.x, pk.z, 'cyan');
+        } else if (pk.kind === 'repair') {
+          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
+          this.emitWorldCallout('HULL REPAIRED!', pk.x, pk.z, 'green');
+        } else if (pk.kind === 'shield') {
+          this.shieldCharges++;
+          this.emitWorldCallout('+1 SHIELD', pk.x, pk.z, 'cyan');
+        } else if (pk.kind === 'laser') {
+          this.laserCharges++;
+          this.emitWorldCallout('+1 LASER', pk.x, pk.z, 'cyan');
+        } else {
+          this.bombCharges++;
+          this.emitWorldCallout('+1 MEGA BOMB', pk.x, pk.z, 'gold');
+        }
+        this.worldGroup.remove(pk.mesh);
+        this.pickups.splice(i, 1);
+        this.emitHud();
+        continue;
+      }
+
+      if (pk.z > 13.5) {
+        this.worldGroup.remove(pk.mesh);
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnExplosion(x: number, z: number, color: number, scale = 1, lightFlash = false): void {
+    // Glowing fireball core spheres
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i < 2 ? 0xfff7ed : color,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.position.set(x, 0.2, z);
+      mesh.scale.setScalar(scale * (0.5 + Math.random() * 0.6));
+      this.worldGroup.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = (1.5 + Math.random() * 4.5) * scale;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * spd,
+        vy: (Math.random() - 0.2) * 2.5,
+        vz: Math.sin(angle) * spd,
+        life: 0.32 + Math.random() * 0.24,
+        maxLife: 0.56,
+        growSpeed: 2.2 * scale,
+        isRing: false,
+      });
+    }
+
+    this.spawnShockwave(x, z, color, 4.5 * scale);
+    this.spawnSpark(x, z, 0xfef08a, Math.round(7 * scale));
+
+    if (lightFlash) {
+      this.flashLight.color.setHex(color);
+      this.flashLight.intensity = Math.max(this.flashLight.intensity, 7 * scale);
+      this.flashLight.position.set(x, 2.5, z);
+    }
+  }
+
+  private spawnShockwave(x: number, z: number, color: number, growSpeed: number): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.15, z);
+    this.worldGroup.add(mesh);
+    this.particles.push({
+      mesh,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0.42,
+      maxLife: 0.42,
+      growSpeed,
+      isRing: true,
+    });
+  }
+
+  private spawnSpark(x: number, z: number, color: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.scale.setScalar(0.24);
+      mesh.position.set(x, 0.2, z);
+      this.worldGroup.add(mesh);
+      const a = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * 7;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 1 + Math.random() * 3,
+        vz: Math.sin(a) * spd,
+        life: 0.22 + Math.random() * 0.16,
+        maxLife: 0.38,
+        growSpeed: -0.4,
+        isRing: false,
+      });
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.worldGroup.remove(pt.mesh);
+        (pt.mesh.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+        continue;
+      }
+
+      const ratio = pt.life / pt.maxLife;
+      pt.mesh.position.x += pt.vx * dt;
+      pt.mesh.position.y += pt.vy * dt;
+      pt.mesh.position.z += pt.vz * dt;
+      if (pt.isRing) {
+        const s = pt.mesh.scale.x + pt.growSpeed * dt;
+        pt.mesh.scale.set(s, s, 1);
+      } else {
+        const s = Math.max(0.05, pt.mesh.scale.x + pt.growSpeed * dt * 0.4);
+        pt.mesh.scale.setScalar(s);
+      }
+      (pt.mesh.material as THREE.MeshBasicMaterial).opacity = ratio;
+    }
+  }
+
+  private finishMission(victory: boolean): void {
+    if (this.missionEnding) return;
+    this.missionEnding = true;
+    this.mode = 'debrief';
+    this.audio.setMusicMode('hangar');
+    if (victory) this.audio.playVictory();
+
+    const diff = getDifficultyDef(this.difficulty);
+    const totalEnemies = Math.max(1, this.enemiesSpawned);
+    const destroyRatio = Math.min(1, this.enemiesKilled / totalEnemies);
+
+    const earnedMedals: StageMedals = victory
+      ? {
+          destroy70: destroyRatio >= 0.7,
+          destroy100: destroyRatio >= 0.99,
+          rescueAll: this.astronautsTotal > 0 && this.astronautsRescued >= this.astronautsTotal,
+          untouched: this.untouched,
+        }
+      : { destroy70: false, destroy100: false, rescueAll: false, untouched: false };
+
+    const existing = this.saveRef.stageMedals[this.stageId][this.difficulty];
+    const newlyEarned: StageMedals = {
+      destroy70: earnedMedals.destroy70 && !existing.destroy70,
+      destroy100: earnedMedals.destroy100 && !existing.destroy100,
+      rescueAll: earnedMedals.rescueAll && !existing.rescueAll,
+      untouched: earnedMedals.untouched && !existing.untouched,
+    };
+
+    // Persist newly unlocked medals
+    existing.destroy70 = existing.destroy70 || earnedMedals.destroy70;
+    existing.destroy100 = existing.destroy100 || earnedMedals.destroy100;
+    existing.rescueAll = existing.rescueAll || earnedMedals.rescueAll;
+    existing.untouched = existing.untouched || earnedMedals.untouched;
+
+    const baseStars = this.starsCollected;
+    const medalBonus = countMedals(newlyEarned) * 45 + (victory ? 35 : 0);
+    const totalStars = Math.round(baseStars * diff.starMult) + medalBonus;
+
+    this.saveRef.stars += totalStars;
+    const newHighScore = this.score > this.saveRef.highScore;
+    if (newHighScore) {
+      this.saveRef.highScore = this.score;
+    }
+    persistSave(this.saveRef);
+
+    const result: MissionResult = {
+      victory,
+      stageId: this.stageId,
+      difficulty: this.difficulty,
+      score: this.score,
+      baseStars,
+      bonusStars: totalStars - baseStars,
+      totalStars,
+      enemiesKilled: this.enemiesKilled,
+      enemiesTotal: totalEnemies,
+      destroyRatio,
+      astronautsRescued: this.astronautsRescued,
+      astronautsTotal: this.astronautsTotal,
+      untouched: this.untouched,
+      earnedMedals,
+      newlyEarned,
+      newHighScore,
+    };
+
+    // Short delay for explosion drama before showing debrief modal
+    window.setTimeout(() => {
+      this.callbacks.onMissionEnd(result);
+    }, victory ? 750 : 950);
+  }
+
+  private emitWorldCallout(
+    text: string,
+    wx: number,
+    wz: number,
+    variant: 'gold' | 'cyan' | 'green' | 'red'
+  ): void {
+    const vec = new THREE.Vector3(wx, 0.8, wz);
+    vec.project(this.camera);
+    const sx = ((vec.x + 1) / 2) * window.innerWidth;
+    const sy = ((-vec.y + 1) / 2) * window.innerHeight;
+    this.callbacks.onCallout(text, sx, sy, variant);
+  }
+
+  private emitHud(): void {
+    const stageDef = getStageDef(this.stageId);
+    const progress = this.boss
+      ? 1
+      : Math.min(0.99, this.missionTime / Math.max(1, this.bossSpawnTime));
+
+    this.callbacks.onHudUpdate({
+      hp: Math.ceil(this.hp),
+      maxHp: this.maxHp,
+      score: this.score,
+      starsCollected: this.starsCollected,
+      enemiesKilled: this.enemiesKilled,
+      enemiesTotal: Math.max(1, this.enemiesSpawned),
+      astronautsRescued: this.astronautsRescued,
+      astronautsTotal: this.astronautsTotal,
+      progress,
+      shieldCharges: this.shieldCharges,
+      laserCharges: this.laserCharges,
+      bombCharges: this.bombCharges,
+      shieldActive: this.shieldTimer > 0 ? this.shieldTimer / this.stats.shieldDuration : 0,
+      laserActive: this.laserTimer > 0 ? this.laserTimer / this.stats.laserDuration : 0,
+      overdriveTimer: this.overdriveTimer,
+      bossName: this.boss ? this.boss.name : null,
+      bossSubtitle: this.boss ? this.boss.subtitle : null,
+      bossHp: this.boss ? Math.ceil(this.boss.hp) : 0,
+      bossMaxHp: this.boss ? this.boss.maxHp : 1,
+      bossPhase: this.boss ? this.boss.phase : 1,
+      stageCode: stageDef.code,
+      stageName: stageDef.name,
+      difficulty: this.difficulty,
+    });
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.dispose();
+  }
+}
