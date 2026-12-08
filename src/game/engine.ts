@@ -187,6 +187,7 @@ export class SpaceForceEngine {
   private readonly audio: SoundEngine;
   private readonly callbacks: EngineCallbacks;
   private readonly gamepad: GamepadManager;
+  private readonly ownsGamepad: boolean;
   private gamepadState: GamepadFrameState | null = null;
 
   private readonly worldGroup = new THREE.Group();
@@ -287,16 +288,20 @@ export class SpaceForceEngine {
     canvas: HTMLCanvasElement,
     save: SaveData,
     audio: SoundEngine,
-    callbacks: EngineCallbacks
+    callbacks: EngineCallbacks,
+    sharedGamepad?: GamepadManager
   ) {
     this.canvas = canvas;
     this.saveRef = save;
     this.audio = audio;
     this.callbacks = callbacks;
     this.controlMode = save.controlMode;
-    this.gamepad = new GamepadManager((connected, name) => {
-      this.callbacks.onGamepadChange?.(connected, name);
-    });
+    this.ownsGamepad = !sharedGamepad;
+    this.gamepad =
+      sharedGamepad ??
+      new GamepadManager((connected, name) => {
+        this.callbacks.onGamepadChange?.(connected, name);
+      });
 
     // Renderer setup
     this.renderer = new THREE.WebGLRenderer({
@@ -2115,7 +2120,7 @@ export class SpaceForceEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
-    this.gamepad.dispose();
+    if (this.ownsGamepad) this.gamepad.dispose();
     this.renderer.dispose();
   }
 }

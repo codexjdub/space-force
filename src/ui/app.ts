@@ -27,6 +27,7 @@ import {
 import { SoundEngine } from '../audio';
 import { SpaceForceEngine, type GamepadMenuAction } from '../game/engine';
 import { CanvasArcadeEngine } from '../game/canvasEngine';
+import { GamepadManager } from '../game/gamepad';
 import type { EngineCallbacks, IGameEngine } from '../game/engineInterface';
 import type { VisualStyle } from '../types';
 
@@ -38,6 +39,7 @@ export class SpaceForceUI {
   private readonly fxLayer: HTMLElement;
   private readonly save: SaveData;
   private readonly audio: SoundEngine;
+  private readonly gamepad: GamepadManager;
   private canvas: HTMLCanvasElement;
   private engine!: IGameEngine;
 
@@ -51,6 +53,8 @@ export class SpaceForceUI {
   private warningTimer: number | null = null;
   private gamepadConnected = false;
   private gamepadName = '';
+  private padFocusKey: string | null = null;
+  private padNavActive = false;
 
   constructor(
     uiRoot: HTMLElement,
@@ -67,10 +71,20 @@ export class SpaceForceUI {
 
     this.audio.setSettings(save.soundEnabled, save.musicEnabled);
 
+    // Single persistent GamepadManager shared across 3D, Pixel 32-Bit, and Neon Vector engines
+    this.gamepad = new GamepadManager((connected, name) => {
+      this.gamepadConnected = connected;
+      this.gamepadName = name;
+      if (connected) {
+        this.padNavActive = true;
+      }
+      this.render();
+    });
+
     this.mountEngine(this.save.visualStyle, false);
 
-    this.uiRoot.addEventListener('pointerdown', () => {
-      if (this.padNavActive) {
+    this.uiRoot.addEventListener('pointerdown', (e) => {
+      if (e.isTrusted && this.padNavActive) {
         this.padNavActive = false;
         this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
       }
@@ -113,11 +127,6 @@ export class SpaceForceUI {
       onCallout: (text, sx, sy, variant = 'gold') => {
         this.spawnCallout(text, sx, sy, variant);
       },
-      onGamepadChange: (connected, name) => {
-        this.gamepadConnected = connected;
-        this.gamepadName = name;
-        this.render();
-      },
       onGamepadMenuAction: (action) => {
         this.handleGamepadMenuAction(action);
       },
@@ -140,9 +149,9 @@ export class SpaceForceUI {
     const callbacks = this.buildEngineCallbacks();
 
     if (style === '3d') {
-      this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks);
+      this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
     } else {
-      this.engine = new CanvasArcadeEngine(this.canvas, style, this.save, this.audio, callbacks);
+      this.engine = new CanvasArcadeEngine(this.canvas, style, this.save, this.audio, callbacks, this.gamepad);
     }
 
     this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
@@ -159,9 +168,6 @@ export class SpaceForceUI {
     this.render();
   }
 
-  private padFocusKey: string | null = null;
-  private padNavActive = false;
-
   private getElementFocusKey(el: HTMLElement): string {
     if (el.id) return `#${el.id}`;
     if (el.dataset.style) return `style:${el.dataset.style}`;
@@ -173,142 +179,173 @@ export class SpaceForceUI {
     return el.textContent?.trim().slice(0, 24) ?? 'item';
   }
 
-  private getFocusableElements(): HTMLElement[] {
+  /**
+   * Builds deterministic 2D navigation rows for the active screen so every single
+   * interactive button across Top Bar, Hangar, Pause, and Debrief is 100% reachable.
+   */
+  private getNavRows(): HTMLElement[][] {
     if (this.screen === 'hud') return [];
-    const scope: ParentNode = this.uiRoot.querySelector('.modal-backdrop') ?? this.uiRoot;
-    const raw = Array.from(
-      scope.querySelectorAll<HTMLElement>(
-        'button, [data-preview-ship]'
-      )
-    );
-    const items: HTMLElement[] = [];
-    for (const el of raw) {
-      // Skip inner ship button because the parent .ship-card handles both preview and equip/unlock
-      if (el.hasAttribute('data-select-ship')) continue;
-      // Skip completely invisible elements
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 2 || rect.height < 2) continue;
-      // Keep disabled upgrade/difficulty buttons reachable? Better: keep upgrade buttons reachable so user can scroll all 8 upgrades, skip disabled only on click
-      items.push(el);
+    const rows: HTMLElement[][] = [];
+    const pushRow = (els: Array<HTMLElement | null | undefined>) => {
+      const valid = els.filter((el): el is HTMLElement => Boolean(el));
+      if (valid.length > 0) rows.push(valid);
+    };
+
+    if (this.screen === 'paused') {
+      pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-control-toggle')]);
+      pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-sfx-toggle')]);
+      pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-music-toggle')]);
+      pushRow([
+        this.uiRoot.querySelector<HTMLElement>('#pause-abort'),
+        this.uiRoot.querySelector<HTMLElement>('#pause-resume'),
+      ]);
+      return rows;
     }
-    return items;
+
+    if (this.screen === 'debrief') {
+      pushRow([
+        this.uiRoot.querySelector<HTMLElement>('#debrief-hangar'),
+        this.uiRoot.querySelector<HTMLElement>('#debrief-retry'),
+        this.uiRoot.querySelector<HTMLElement>('#debrief-next'),
+      ]);
+      return rows;
+    }
+
+    // Hangar Row 0: Complete Top Bar (Style Switcher + Mouse Mode + SFX + Music)
+    pushRow([
+      this.uiRoot.querySelector<HTMLElement>('#btn-style-3d'),
+      this.uiRoot.querySelector<HTMLElement>('#btn-style-pixel'),
+      this.uiRoot.querySelector<HTMLElement>('#btn-style-neon'),
+      this.uiRoot.querySelector<HTMLElement>('#btn-control-mode'),
+      this.uiRoot.querySelector<HTMLElement>('#btn-toggle-sfx'),
+      this.uiRoot.querySelector<HTMLElement>('#btn-toggle-music'),
+    ]);
+
+    // Hangar Row 1: Command Deck Tabs
+    pushRow(Array.from(this.uiRoot.querySelectorAll<HTMLElement>('[data-tab]')));
+
+    // Hangar Body Rows
+    if (this.activeTab === 'missions') {
+      this.uiRoot.querySelectorAll<HTMLElement>('[data-stage]').forEach((el) => pushRow([el]));
+      pushRow(Array.from(this.uiRoot.querySelectorAll<HTMLElement>('[data-diff]')));
+    } else if (this.activeTab === 'hangar') {
+      this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade]').forEach((el) => pushRow([el]));
+    } else if (this.activeTab === 'shipyard') {
+      this.uiRoot.querySelectorAll<HTMLElement>('[data-preview-ship]').forEach((el) => pushRow([el]));
+    }
+
+    // Hangar Footer: Primary Launch CTA
+    pushRow([this.uiRoot.querySelector<HTMLElement>('#btn-launch')]);
+    return rows;
+  }
+
+  private findFocusPos(rows: HTMLElement[][]): { r: number; c: number; el: HTMLElement } | null {
+    if (!this.padFocusKey) return null;
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < rows[r].length; c++) {
+        if (this.getElementFocusKey(rows[r][c]) === this.padFocusKey) {
+          return { r, c, el: rows[r][c] };
+        }
+      }
+    }
+    return null;
+  }
+
+  private getDefaultFocusElement(rows: HTMLElement[][]): HTMLElement | null {
+    const flat = rows.flat();
+    if (flat.length === 0) return null;
+    if (this.screen === 'paused') {
+      return flat.find((el) => el.id === 'pause-resume') ?? flat[0];
+    }
+    if (this.screen === 'debrief') {
+      return flat.find((el) => el.id === 'debrief-next') ?? flat.find((el) => el.id === 'debrief-retry') ?? flat[0];
+    }
+    return flat.find((el) => el.id === 'btn-launch') ?? flat[0];
   }
 
   private applyPadFocus(scroll = true): void {
     this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
     if (!this.padNavActive || this.screen === 'hud') return;
 
-    const items = this.getFocusableElements();
-    if (items.length === 0) return;
-
-    let target = this.padFocusKey
-      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
-      : null;
-
-    if (!target) {
-      target =
-        items.find((el) => el.id === 'btn-launch') ??
-        items.find((el) => el.id === 'pause-resume') ??
-        items.find((el) => el.id === 'debrief-next' || el.id === 'debrief-retry') ??
-        items[0];
-    }
-
+    const rows = this.getNavRows();
+    const found = this.findFocusPos(rows);
+    const target = found?.el ?? this.getDefaultFocusElement(rows);
     if (!target) return;
+
     this.padFocusKey = this.getElementFocusKey(target);
     target.classList.add('pad-focus');
     if (scroll) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
 
-    // Live-preview ship when highlighting a ship card with the controller
     if (target.dataset.previewShip) {
       this.engine.setHangarPreview(target.dataset.previewShip as ShipId, this.selectedStageId);
     }
   }
 
   private movePadFocus(dir: 'up' | 'down' | 'left' | 'right'): void {
-    const items = this.getFocusableElements();
-    if (items.length === 0) return;
+    const rows = this.getNavRows();
+    if (rows.length === 0) return;
 
     this.padNavActive = true;
-    const current = this.padFocusKey
-      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
-      : null;
-
-    if (!current) {
-      this.padFocusKey = this.getElementFocusKey(items[0]);
+    const pos = this.findFocusPos(rows);
+    if (!pos) {
+      const def = this.getDefaultFocusElement(rows);
+      if (def) this.padFocusKey = this.getElementFocusKey(def);
       this.applyPadFocus(true);
       this.audio.playUiClick();
       return;
     }
 
-    const curRect = current.getBoundingClientRect();
-    const curX = curRect.left + curRect.width / 2;
-    const curY = curRect.top + curRect.height / 2;
+    let nextR = pos.r;
+    let nextC = pos.c;
 
-    let best: HTMLElement | null = null;
-    let bestScore = Infinity;
-
-    for (const el of items) {
-      if (el === current) continue;
-      const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const dx = cx - curX;
-      const dy = cy - curY;
-
-      let primary = 0;
-      let perp = 0;
-      if (dir === 'right') {
-        if (dx <= 10) continue;
-        primary = dx;
-        perp = Math.abs(dy);
-      } else if (dir === 'left') {
-        if (dx >= -10) continue;
-        primary = -dx;
-        perp = Math.abs(dy);
-      } else if (dir === 'down') {
-        if (dy <= 10) continue;
-        primary = dy;
-        perp = Math.abs(dx);
+    if (dir === 'left' || dir === 'right') {
+      const row = rows[pos.r];
+      if (row.length > 1) {
+        const step = dir === 'right' ? 1 : -1;
+        nextC = (pos.c + step + row.length) % row.length;
+      } else if (rows.length > 1) {
+        // Single-item row: Left/Right steps cleanly to previous/next row
+        const step = dir === 'right' ? 1 : -1;
+        nextR = (pos.r + step + rows.length) % rows.length;
+        nextC = 0;
+      }
+    } else {
+      if (rows.length === 1) {
+        // Single-row modal (e.g. Debrief): Up/Down also cycles cleanly across buttons
+        const row = rows[0];
+        const step = dir === 'down' ? 1 : -1;
+        nextC = (pos.c + step + row.length) % row.length;
       } else {
-        if (dy >= -10) continue;
-        primary = -dy;
-        perp = Math.abs(dx);
-      }
-
-      const score = primary + perp * 2.2;
-      if (score < bestScore) {
-        bestScore = score;
-        best = el;
+        const step = dir === 'down' ? 1 : -1;
+        nextR = (pos.r + step + rows.length) % rows.length;
+        const prevRowLen = rows[pos.r].length;
+        const nextRowLen = rows[nextR].length;
+        // Preserve relative horizontal column when transitioning between multi-button rows
+        nextC =
+          prevRowLen > 1 && nextRowLen > 1
+            ? Math.min(nextRowLen - 1, Math.round((pos.c / (prevRowLen - 1)) * (nextRowLen - 1)))
+            : Math.min(nextRowLen - 1, pos.c);
       }
     }
 
-    // Linear wrap fallback so every button on screen (including top bar <-> panel) is 100% reachable
-    if (!best) {
-      const idx = items.indexOf(current);
-      const step = dir === 'down' || dir === 'right' ? 1 : -1;
-      best = items[(idx + step + items.length) % items.length];
-    }
-
-    this.padFocusKey = this.getElementFocusKey(best);
+    const nextEl = rows[nextR][nextC];
+    this.padFocusKey = this.getElementFocusKey(nextEl);
     this.applyPadFocus(true);
     this.audio.playUiClick();
   }
 
   private activatePadFocus(): void {
-    const items = this.getFocusableElements();
-    if (items.length === 0) return;
+    const rows = this.getNavRows();
+    if (rows.length === 0) return;
 
     this.padNavActive = true;
-    const target = this.padFocusKey
-      ? items.find((el) => this.getElementFocusKey(el) === this.padFocusKey) ?? null
-      : null;
+    const found = this.findFocusPos(rows);
+    const target = found?.el ?? this.getDefaultFocusElement(rows);
+    if (!target) return;
 
-    if (!target) {
-      this.applyPadFocus(true);
-      return;
-    }
+    this.padFocusKey = this.getElementFocusKey(target);
 
     if (target.dataset.previewShip) {
       const innerBtn = target.querySelector<HTMLButtonElement>('[data-select-ship]');
@@ -350,8 +387,7 @@ export class SpaceForceUI {
     }
 
     if (this.screen === 'paused') {
-      if (action === 'pause') this.togglePause(false);
-      else if (action === 'back') this.togglePause(false);
+      if (action === 'pause' || action === 'back') this.togglePause(false);
       else if (action === 'confirm') this.activatePadFocus();
       return;
     }
@@ -379,7 +415,6 @@ export class SpaceForceUI {
     } else if (action === 'pause') {
       this.launchMission();
     } else if (action === 'back') {
-      // Jump straight to Launch CTA
       this.padNavActive = true;
       this.padFocusKey = '#btn-launch';
       this.applyPadFocus(true);
@@ -1034,6 +1069,11 @@ export class SpaceForceUI {
           <button class="btn-secondary" id="pause-abort">ABORT TO HANGAR</button>
           <button class="btn-primary" id="pause-resume">RESUME SORTIE</button>
         </div>
+        ${
+          this.gamepadConnected
+            ? `<div class="modal-pad-hint">D-PAD / STICK: Navigate · A: Select · B / START: Resume</div>`
+            : ''
+        }
       </div>
     `;
     this.uiRoot.appendChild(modal);
@@ -1135,6 +1175,11 @@ export class SpaceForceUI {
                 : ''
             }
           </div>
+          ${
+            this.gamepadConnected
+              ? `<div class="modal-pad-hint">D-PAD / STICK: Navigate · A: Select · B: Hangar · START: Fly Again</div>`
+              : ''
+          }
         </div>
       </div>
     `;

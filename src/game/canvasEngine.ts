@@ -108,6 +108,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private readonly audio: SoundEngine;
   private readonly callbacks: EngineCallbacks;
   private readonly gamepad: GamepadManager;
+  private readonly ownsGamepad: boolean;
   private gamepadState: GamepadFrameState | null = null;
 
   private saveRef: SaveData;
@@ -197,7 +198,8 @@ export class CanvasArcadeEngine implements IGameEngine {
     styleKind: 'pixel' | 'neon',
     save: SaveData,
     audio: SoundEngine,
-    callbacks: EngineCallbacks
+    callbacks: EngineCallbacks,
+    sharedGamepad?: GamepadManager
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -210,10 +212,12 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.callbacks = callbacks;
     this.controlMode = save.controlMode;
     this.currentShipId = save.selectedShip;
-
-    this.gamepad = new GamepadManager((connected, name) => {
-      this.callbacks.onGamepadChange?.(connected, name);
-    });
+    this.ownsGamepad = !sharedGamepad;
+    this.gamepad =
+      sharedGamepad ??
+      new GamepadManager((connected, name) => {
+        this.callbacks.onGamepadChange?.(connected, name);
+      });
 
     this.onResize();
     this.bindEvents();
@@ -1702,6 +1706,6 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
-    this.gamepad.dispose();
+    if (this.ownsGamepad) this.gamepad.dispose();
   }
 }

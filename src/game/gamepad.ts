@@ -286,31 +286,37 @@ export class GamepadManager {
       this.setConnectionState(true, formatControllerName(gp.id));
     }
 
-    const stick = applyRadialDeadzone(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+    const rawStickX = gp.axes[0] ?? 0;
+    const rawStickY = gp.axes[1] ?? 0;
+    const stick = applyRadialDeadzone(rawStickX, rawStickY);
     let moveX = stick.x;
     let moveZ = stick.y;
 
     let dpadX = 0;
     let dpadY = 0;
 
-    if (gp.mapping === 'standard' || gp.buttons.length >= 16) {
+    // Check buttons 12-15 (standard & most 16+ button controllers)
+    if (gp.buttons.length >= 16) {
       if (isBtnDown(gp, 14, 0.5)) dpadX -= 1;
       if (isBtnDown(gp, 15, 0.5)) dpadX += 1;
       if (isBtnDown(gp, 12, 0.5)) dpadY -= 1;
       if (isBtnDown(gp, 13, 0.5)) dpadY += 1;
     }
 
-    if (dpadX === 0 && dpadY === 0 && gp.mapping !== 'standard') {
+    // Fallback: Linux evdev D-Pad axes 6/7 (only if baseline rested near 0)
+    if (dpadX === 0 && dpadY === 0 && gp.axes.length >= 8) {
       const base = this.axisBaseline.get(gp.index);
-      if (gp.axes.length >= 8 && base && Math.abs(base[6] ?? 0) < 0.25 && Math.abs(base[7] ?? 0) < 0.25) {
+      if (base && Math.abs(base[6] ?? 0) < 0.25 && Math.abs(base[7] ?? 0) < 0.25) {
         if (Math.abs(gp.axes[6]) > 0.5) dpadX = Math.sign(gp.axes[6]);
         if (Math.abs(gp.axes[7]) > 0.5) dpadY = Math.sign(gp.axes[7]);
       }
-      if (dpadX === 0 && dpadY === 0 && gp.axes.length >= 10) {
-        const hat = decodePovHat(gp.axes[9]);
-        dpadX = hat.x;
-        dpadY = hat.y;
-      }
+    }
+
+    // Fallback: DirectInput POV Hat axis 9
+    if (dpadX === 0 && dpadY === 0 && gp.axes.length >= 10) {
+      const hat = decodePovHat(gp.axes[9]);
+      dpadX = hat.x;
+      dpadY = hat.y;
     }
 
     if (dpadX !== 0 || dpadY !== 0) {
@@ -319,23 +325,30 @@ export class GamepadManager {
       moveZ = dpadY / len;
     }
 
-    const navUp = dpadY < -0.5 || (Math.abs(stick.y) > Math.abs(stick.x) && stick.y < -0.62);
-    const navDown = dpadY > 0.5 || (Math.abs(stick.y) > Math.abs(stick.x) && stick.y > 0.62);
-    const navLeft = dpadX < -0.5 || (Math.abs(stick.x) >= Math.abs(stick.y) && stick.x < -0.62);
-    const navRight = dpadX > 0.5 || (Math.abs(stick.x) >= Math.abs(stick.y) && stick.x > 0.62);
+    // Snappy raw-stick menu navigation threshold (0.42) so light tilts respond immediately
+    const absX = Math.abs(rawStickX);
+    const absY = Math.abs(rawStickY);
+    const navUp = dpadY < -0.5 || (absY > absX && rawStickY < -0.42);
+    const navDown = dpadY > 0.5 || (absY > absX && rawStickY > 0.42);
+    const navLeft = dpadX < -0.5 || (absX >= absY && rawStickX < -0.42);
+    const navRight = dpadX > 0.5 || (absX >= absY && rawStickX > 0.42);
 
+    const idLower = gp.id.toLowerCase();
     const isStandard = gp.mapping === 'standard';
-    const is8BitDoRaw = !isStandard && (gp.id.toLowerCase().includes('8bitdo') || gp.id.toLowerCase().includes('2dc8'));
+    const is8BitDoRaw = !isStandard && (idLower.includes('8bitdo') || idLower.includes('2dc8'));
+    const isSwitchLayout = idLower.includes('pro controller') || idLower.includes('057e') || idLower.includes('nintendo');
 
     let cur: ButtonSnapshot;
     if (isStandard) {
+      const south = isBtnDown(gp, 0);
+      const east = isBtnDown(gp, 1);
       cur = {
-        shield: isBtnDown(gp, 4) || isBtnDown(gp, 0),
+        shield: isBtnDown(gp, 4) || south,
         laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
-        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 3),
+        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || east || isBtnDown(gp, 3),
         pause: isBtnDown(gp, 9),
-        confirm: isBtnDown(gp, 0),
-        back: isBtnDown(gp, 1),
+        confirm: isSwitchLayout ? east : south,
+        back: isSwitchLayout ? south : east,
         prevTab: isBtnDown(gp, 4),
         nextTab: isBtnDown(gp, 5),
         navUp,
@@ -348,7 +361,7 @@ export class GamepadManager {
         shield: isBtnDown(gp, 6) || isBtnDown(gp, 0),
         laser: isBtnDown(gp, 7) || isBtnDown(gp, 3),
         bomb: isBtnDown(gp, 9, 0.35) || isBtnDown(gp, 8, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 4),
-        pause: isBtnDown(gp, 11),
+        pause: isBtnDown(gp, 11) || isBtnDown(gp, 9),
         confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
         prevTab: isBtnDown(gp, 6),
@@ -402,7 +415,11 @@ export class GamepadManager {
         cur.bomb ||
         cur.pause ||
         cur.confirm ||
-        cur.back,
+        cur.back ||
+        cur.navUp ||
+        cur.navDown ||
+        cur.navLeft ||
+        cur.navRight,
     };
 
     this.prev = cur;
