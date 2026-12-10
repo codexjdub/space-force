@@ -71,7 +71,7 @@ export class SpaceForceUI {
 
     this.audio.setSettings(save.soundEnabled, save.musicEnabled);
 
-    // Single persistent GamepadManager shared across 3D, Pixel 32-Bit, and Neon Vector engines
+    // Single persistent GamepadManager shared across 3D Sci-Fi and Pixel 32-Bit engines
     this.gamepad = new GamepadManager((connected, name) => {
       this.gamepadConnected = connected;
       this.gamepadName = name;
@@ -151,7 +151,7 @@ export class SpaceForceUI {
     if (style === '3d') {
       this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
     } else {
-      this.engine = new CanvasArcadeEngine(this.canvas, style, this.save, this.audio, callbacks, this.gamepad);
+      this.engine = new CanvasArcadeEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
     }
 
     this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
@@ -215,7 +215,6 @@ export class SpaceForceUI {
     pushRow([
       this.uiRoot.querySelector<HTMLElement>('#btn-style-3d'),
       this.uiRoot.querySelector<HTMLElement>('#btn-style-pixel'),
-      this.uiRoot.querySelector<HTMLElement>('#btn-style-neon'),
       this.uiRoot.querySelector<HTMLElement>('#btn-control-mode'),
       this.uiRoot.querySelector<HTMLElement>('#btn-toggle-sfx'),
       this.uiRoot.querySelector<HTMLElement>('#btn-toggle-music'),
@@ -514,11 +513,7 @@ export class SpaceForceUI {
     const stageDef = getStageDef(this.selectedStageId);
     const style = this.save.visualStyle;
     const editionLabel =
-      style === 'pixel'
-        ? 'Retro 32-Bit Pixel Art'
-        : style === 'neon'
-          ? 'Sleek Neon Vector'
-          : '3D Orbital Arcade Strike';
+      style === 'pixel' ? 'Retro 32-Bit Pixel Art' : '3D Orbital Arcade Strike';
 
     this.uiRoot.innerHTML = `
       <div class="hangar-shell">
@@ -538,7 +533,6 @@ export class SpaceForceUI {
           <div class="style-switcher" role="group" aria-label="Visual Engine Style">
             <button class="style-pill ${style === '3d' ? 'active' : ''}" data-style="3d" id="btn-style-3d">3D SCI-FI</button>
             <button class="style-pill ${style === 'pixel' ? 'active' : ''}" data-style="pixel" id="btn-style-pixel">PIXEL 32-BIT</button>
-            <button class="style-pill ${style === 'neon' ? 'active' : ''}" data-style="neon" id="btn-style-neon">NEON VECTOR</button>
           </div>
 
           <div class="topbar-stats">

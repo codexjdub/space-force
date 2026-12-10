@@ -29,7 +29,6 @@ import type {
   IGameEngine,
 } from './engineInterface';
 import { PixelArtRenderer } from './renderPixel';
-import { NeonVectorRenderer } from './renderNeon';
 
 const ARENA_X = 8.4;
 const ARENA_Z_MIN = -10.5;
@@ -104,7 +103,6 @@ export class CanvasArcadeEngine implements IGameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly renderer: ICanvasStyleRenderer;
-  private readonly styleKind: 'pixel' | 'neon';
   private readonly audio: SoundEngine;
   private readonly callbacks: EngineCallbacks;
   private readonly gamepad: GamepadManager;
@@ -195,7 +193,6 @@ export class CanvasArcadeEngine implements IGameEngine {
 
   constructor(
     canvas: HTMLCanvasElement,
-    styleKind: 'pixel' | 'neon',
     save: SaveData,
     audio: SoundEngine,
     callbacks: EngineCallbacks,
@@ -205,8 +202,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to acquire 2D canvas context');
     this.ctx = ctx;
-    this.styleKind = styleKind;
-    this.renderer = styleKind === 'pixel' ? new PixelArtRenderer() : new NeonVectorRenderer();
+    this.renderer = new PixelArtRenderer();
     this.saveRef = save;
     this.audio = audio;
     this.callbacks = callbacks;
@@ -419,7 +415,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private readonly onResize = (): void => {
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
-    this.dpr = this.styleKind === 'pixel' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = 1;
     this.canvas.width = Math.max(1, Math.round(this.viewW * this.dpr));
     this.canvas.height = Math.max(1, Math.round(this.viewH * this.dpr));
     this.canvas.style.width = `${this.viewW}px`;
@@ -708,25 +704,6 @@ export class CanvasArcadeEngine implements IGameEngine {
         age: 0,
         life: 3.5,
       });
-    }
-    // Signature Neon Vector lightning arc pulse toward nearest flanking target!
-    if (this.styleKind === 'neon') {
-      const target = this.findNearestEnemyTarget(this.playerX, this.playerZ);
-      if (target && Math.hypot(target.x - this.playerX, target.z - this.playerZ) < 12) {
-        this.particles.push({
-          x: this.playerX + (target.x >= this.playerX ? 1.0 : -1.0),
-          z: this.playerZ - 0.2,
-          endX: target.x,
-          endZ: target.z,
-          vx: 0,
-          vz: 0,
-          life: 0.11,
-          maxLife: 0.11,
-          size: 1,
-          color: '#38bdf8',
-          kind: 'arc',
-        });
-      }
     }
   }
 

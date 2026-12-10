@@ -98,10 +98,7 @@ export function loadSave(): SaveData {
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : true,
       controlMode: parsed.controlMode === 'drag' ? 'drag' : 'follow',
-      visualStyle:
-        parsed.visualStyle === 'pixel' || parsed.visualStyle === 'neon'
-          ? parsed.visualStyle
-          : '3d',
+      visualStyle: parsed.visualStyle === 'pixel' ? 'pixel' : '3d',
     };
   } catch {
     return defaults;

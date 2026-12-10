@@ -14,7 +14,7 @@ export type DifficultyId = 'normal' | 'hard' | 'insane';
 
 export type ControlMode = 'follow' | 'drag';
 
-export type VisualStyle = '3d' | 'pixel' | 'neon';
+export type VisualStyle = '3d' | 'pixel';
 
 export interface UpgradeDef {
   key: UpgradeKey;

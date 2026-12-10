@@ -309,18 +309,6 @@ body[data-theme='pixel'] .launch-btn {
   box-shadow: 0 4px 0 #78350f;
 }
 
-/* Sleek Neon Vector Theme Overrides */
-body[data-theme='neon'] {
-  --panel-bg: rgba(3, 8, 20, 0.86);
-  --border-subtle: rgba(56, 189, 248, 0.24);
-  --border-strong: rgba(56, 189, 248, 0.55);
-}
-
-body[data-theme='neon'] .style-pill.active {
-  background: linear-gradient(135deg, #0891b2, #22d3ee);
-  color: #020617;
-}
-
 .icon-btn {
   display: inline-flex;
   align-items: center;
