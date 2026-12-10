@@ -764,11 +764,10 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
     g.save();
     g.translate(shakeX, shakeY);
 
-    this.drawBackground(g, state);
-
     if (state.mode === 'hangar') {
       this.drawHangarShowcase(g, state);
     } else {
+      this.drawBackground(g, state);
       for (const a of state.astronauts) this.drawAstronaut(g, a);
 
       for (const s of state.stars) {
@@ -908,37 +907,350 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
   }
 
   private drawHangarShowcase(g: CanvasRenderingContext2D, state: CanvasRenderState): void {
-    const cx = Math.round(window.innerWidth > 900 ? this.bw * 0.3 : this.bw * 0.5);
-    const cy = Math.round(this.bh * 0.5 + Math.sin(state.time * 2.2) * 7);
-    const frameKey = Math.sin(state.time * 1.1) > 0.45 ? 'right' : Math.sin(state.time * 1.1) < -0.45 ? 'left' : 'center';
+    const w = this.bw;
+    const h = this.bh;
+    const wide = window.innerWidth > 900;
+    const cx = Math.round(wide ? w * 0.31 : w * 0.5);
+    const padY = Math.round(h * 0.63);
+    const cy = Math.round(padY - 40 + Math.sin(state.time * 2.2) * 4);
+
+    // 1. Deep space backdrop visible through massive armored Hangar viewport
+    const tile = this.bgTiles[state.stageTheme];
+    g.drawImage(tile, 0, 0, w, h);
+    g.drawImage(this.galaxyBig, Math.round(cx + 22), Math.round(h * 0.19));
+    g.drawImage(this.galaxySmall, Math.round(cx - 120), Math.round(h * 0.25));
+
+    for (const s of this.bgStars) {
+      const sx = Math.round(s.x);
+      const sy = Math.round(s.y);
+      const twinkle = Math.sin(state.time * 4.2 + s.twinkleOffset) > 0.72;
+      g.fillStyle = s.color;
+      g.fillRect(sx, sy, s.size, s.size);
+      if (s.size === 2 && twinkle) {
+        g.fillRect(sx - 2, sy, 5, 1);
+        g.fillRect(sx, sy - 2, 1, 5);
+      }
+    }
+
+    // Slow drifting asteroid outside the bay viewport
+    const ast = this.asteroids[0];
+    const astX = Math.round(((cx - 110 + state.time * 4) % (w + 60)) - 30);
+    g.drawImage(ast, astX, Math.round(h * 0.27));
+
+    // 2. Armored Hangar Bay Architecture (Left/Right Walls, Ceiling, Perspective Floor)
+    const wallTop = Math.round(h * 0.14);
+    const floorY = Math.round(h * 0.56);
+    const winL = Math.max(24, cx - 154);
+    const winR = Math.min(w - 24, cx + 168);
+
+    // Perspective Metallic Floor
+    g.fillStyle = '#141b24';
+    g.fillRect(0, floorY, w, h - floorY);
+    // Horizontal floor plating bands with subtle perspective spacing
+    const floorRows = [0, 8, 18, 31, 47, 67, 92, 122, 158];
+    for (let i = 0; i < floorRows.length; i++) {
+      const fy = floorY + floorRows[i];
+      if (fy >= h) break;
+      g.fillStyle = i % 2 === 0 ? '#1b2430' : '#161e29';
+      g.fillRect(0, fy, w, (floorRows[i + 1] ?? h) - floorRows[i]);
+      g.fillStyle = '#0c1118';
+      g.fillRect(0, fy, w, 1);
+      g.fillStyle = '#293545';
+      g.fillRect(0, fy + 1, w, 1);
+    }
+    // Perspective floor radial guide seams
+    g.strokeStyle = '#0d131b';
+    g.lineWidth = 1;
+    for (let s = -4; s <= 4; s++) {
+      g.beginPath();
+      g.moveTo(cx + s * 36, floorY);
+      g.lineTo(cx + s * 115, h);
+      g.stroke();
+    }
+
+    // Ceiling structure
+    g.fillStyle = '#18202b';
+    g.fillRect(0, 0, w, wallTop + 14);
+    g.fillStyle = '#263241';
+    g.fillRect(0, wallTop + 6, w, 8);
+    g.fillStyle = '#47596f';
+    g.fillRect(0, wallTop + 13, w, 2);
+    g.fillStyle = '#0a0f16';
+    g.fillRect(0, wallTop + 15, w, 2);
+
+    // Angled bulkhead ceiling arches & glowing bay strip lights
+    pxPoly(g, [[0, wallTop + 14], [winL + 36, wallTop + 14], [winL, wallTop + 44], [0, wallTop + 44]], '#202b38');
+    pxPoly(g, [[w, wallTop + 14], [winR - 36, wallTop + 14], [winR, wallTop + 44], [w, wallTop + 44]], '#202b38');
+    // Recessed ceiling light bars
+    for (let lx = 26; lx < w - 30; lx += 56) {
+      g.fillStyle = '#0c121a';
+      g.fillRect(lx - 1, wallTop + 8, 28, 5);
+      g.fillStyle = lx % 112 === 26 ? '#fbbf24' : '#38bdf8';
+      g.fillRect(lx, wallTop + 9, 26, 3);
+      g.fillStyle = '#ffffff';
+      g.fillRect(lx + 3, wallTop + 10, 20, 1);
+    }
+
+    // Left & Right Armored Side Bulkheads
+    // Left wall
+    g.fillStyle = '#1c2532';
+    g.fillRect(0, wallTop + 14, winL, floorY - wallTop - 14);
+    g.fillStyle = '#2d3a4b';
+    g.fillRect(winL - 10, wallTop + 14, 10, floorY - wallTop - 14);
+    g.fillStyle = '#53667d';
+    g.fillRect(winL - 2, wallTop + 14, 2, floorY - wallTop - 14);
+    g.fillStyle = '#090d14';
+    g.fillRect(winL, wallTop + 14, 2, floorY - wallTop - 14);
+
+    // Right wall (sits behind right-side command panel on desktop)
+    g.fillStyle = '#1c2532';
+    g.fillRect(winR, wallTop + 14, w - winR, floorY - wallTop - 14);
+    g.fillStyle = '#2d3a4b';
+    g.fillRect(winR, wallTop + 14, 10, floorY - wallTop - 14);
+    g.fillStyle = '#53667d';
+    g.fillRect(winR, wallTop + 14, 2, floorY - wallTop - 14);
+    g.fillStyle = '#090d14';
+    g.fillRect(winR - 2, wallTop + 14, 2, floorY - wallTop - 14);
+
+    // Armored window divider ribs (vertical mullions + horizontal frame bar)
+    const midWindowY = wallTop + Math.round((floorY - wallTop) * 0.42);
+    for (const pillarX of [cx - 88, cx + 88]) {
+      g.fillStyle = '#1f2a38';
+      g.fillRect(pillarX - 7, wallTop + 14, 14, floorY - wallTop - 14);
+      g.fillStyle = '#334357';
+      g.fillRect(pillarX - 5, wallTop + 14, 3, floorY - wallTop - 14);
+      g.fillStyle = '#5b6f87';
+      g.fillRect(pillarX - 5, wallTop + 14, 1, floorY - wallTop - 14);
+      g.fillStyle = '#0b1017';
+      g.fillRect(pillarX + 5, wallTop + 14, 2, floorY - wallTop - 14);
+      // Rivets & blinking bay status LEDs on pillars
+      for (let ry = wallTop + 26; ry < floorY - 12; ry += 22) {
+        g.fillStyle = '#64748b';
+        g.fillRect(pillarX - 3, ry, 2, 2);
+        g.fillRect(pillarX + 2, ry, 2, 2);
+      }
+      const ledOn = Math.sin(state.time * 4 + pillarX) > 0;
+      g.fillStyle = '#0b1017';
+      g.fillRect(pillarX - 3, midWindowY - 4, 6, 8);
+      g.fillStyle = ledOn ? '#22c55e' : '#14532d';
+      g.fillRect(pillarX - 2, midWindowY - 3, 4, 3);
+      g.fillStyle = !ledOn ? '#f59e0b' : '#78350f';
+      g.fillRect(pillarX - 2, midWindowY + 1, 4, 2);
+    }
+
+    // Lower viewport armored sill & catwalk rail
+    g.fillStyle = '#263242';
+    g.fillRect(0, floorY - 10, w, 11);
+    g.fillStyle = '#4c5f76';
+    g.fillRect(0, floorY - 10, w, 2);
+    g.fillStyle = '#0a0f16';
+    g.fillRect(0, floorY, w, 2);
+    // Catwalk guardrail posts
+    g.fillStyle = '#38485c';
+    g.fillRect(0, floorY - 18, w, 1);
+    for (let px = 12; px < w; px += 18) {
+      g.fillRect(px, floorY - 18, 2, 8);
+    }
+
+    // 3. Overhead Gantry Crane Beam with Yellow/Black Hazard Chevrons & Moving Hoist
+    const craneY = wallTop + 28;
+    const craneL = Math.max(8, cx - 156);
+    const craneR = Math.min(w - 8, cx + 162);
+    g.fillStyle = '#1e2733';
+    g.fillRect(craneL, craneY, craneR - craneL, 11);
+    g.fillStyle = '#3d4d61';
+    g.fillRect(craneL, craneY, craneR - craneL, 2);
+    g.fillStyle = '#0b0f17';
+    g.fillRect(craneL, craneY + 10, craneR - craneL, 2);
+    // Hazard stripes along gantry girder
+    for (let hx = craneL + 4; hx < craneR - 10; hx += 12) {
+      pxPoly(
+        g,
+        [[hx, craneY + 3], [hx + 6, craneY + 3], [hx + 3, craneY + 9], [hx - 3, craneY + 9]],
+        '#d97706'
+      );
+    }
+    // Gliding crane trolley & hoist cable
+    const trolleyX = Math.round(cx - 48 + Math.sin(state.time * 0.45) * 32);
+    g.fillStyle = '#334155';
+    g.fillRect(trolleyX - 10, craneY + 2, 20, 12);
+    g.fillStyle = '#64748b';
+    g.fillRect(trolleyX - 9, craneY + 3, 18, 2);
+    g.fillStyle = '#f59e0b';
+    g.fillRect(trolleyX - 3, craneY + 6, 6, 4);
+    g.fillStyle = '#94a3b8';
+    g.fillRect(trolleyX, craneY + 14, 1, 16);
+    g.fillStyle = '#cbd5e1';
+    g.fillRect(trolleyX - 3, craneY + 30, 7, 3);
+    g.fillRect(trolleyX - 2, craneY + 33, 2, 4);
+    g.fillRect(trolleyX + 1, craneY + 33, 2, 4);
+
+    // 4. Raised Armored Launch Pad Platform Beneath the Starfighter
+    const padW = 104;
+    const padH = 38;
+    const padTop = padY - 12;
+    const padBot = padY + padH - 12;
+
+    // Pad cast shadow on hangar floor
+    pxPoly(
+      g,
+      [
+        [cx - padW - 6, padBot + 6],
+        [cx + padW + 6, padBot + 6],
+        [cx + padW - 10, padTop + 4],
+        [cx - padW + 10, padTop + 4],
+      ],
+      'rgba(4, 7, 12, 0.72)'
+    );
+
+    // Pad outer beveled rim
+    pxPoly(
+      g,
+      [
+        [cx - padW + 14, padTop],
+        [cx + padW - 14, padTop],
+        [cx + padW, padBot],
+        [cx - padW, padBot],
+      ],
+      '#334155'
+    );
+    // Pad front 3D lip
+    g.fillStyle = '#1b2430';
+    g.fillRect(cx - padW, padBot, padW * 2, 8);
+    g.fillStyle = '#090d14';
+    g.fillRect(cx - padW, padBot + 8, padW * 2, 2);
+    // Hazard stripes on front lip of launch pad
+    for (let sx = cx - padW + 6; sx < cx + padW - 10; sx += 14) {
+      pxPoly(
+        g,
+        [[sx, padBot + 1], [sx + 7, padBot + 1], [sx + 4, padBot + 7], [sx - 3, padBot + 7]],
+        '#eab308'
+      );
+    }
+
+    // Pad inner recessed grated deck
+    pxPoly(
+      g,
+      [
+        [cx - padW + 22, padTop + 4],
+        [cx + padW - 22, padTop + 4],
+        [cx + padW - 10, padBot - 4],
+        [cx - padW + 10, padBot - 4],
+      ],
+      '#151e28'
+    );
+    // Deck grid grating lines
+    g.fillStyle = '#233040';
+    for (let gy = padTop + 8; gy < padBot - 5; gy += 5) {
+      const t = (gy - padTop) / Math.max(1, padBot - padTop);
+      const half = Math.round(padW - 22 + t * 11);
+      g.fillRect(cx - half, gy, half * 2, 1);
+    }
+    // Glowing amber runway corner strips on pad
+    const glowPulse = 0.55 + Math.sin(state.time * 4.5) * 0.25;
+    g.fillStyle = `rgba(245, 158, 11, ${glowPulse.toFixed(2)})`;
+    g.fillRect(cx - padW + 24, padTop + 5, 14, 2);
+    g.fillRect(cx + padW - 38, padTop + 5, 14, 2);
+    g.fillRect(cx - padW + 14, padBot - 7, 16, 2);
+    g.fillRect(cx + padW - 30, padBot - 7, 16, 2);
+
+    // 5. Dual Articulated Robotic Maintenance Arms Flanking the Launch Pad
+    const armSway = Math.round(Math.sin(state.time * 1.4) * 3);
+    for (const side of [-1, 1] as const) {
+      const baseX = cx + side * (padW - 4);
+      const baseY = padBot - 2;
+      // Pedestal
+      g.fillStyle = '#293545';
+      g.fillRect(baseX - 8, baseY - 12, 16, 16);
+      g.fillStyle = '#52657c';
+      g.fillRect(baseX - 7, baseY - 11, 14, 2);
+      g.fillStyle = '#0c1118';
+      g.fillRect(baseX - 8, baseY + 4, 16, 2);
+
+      // Lower strut -> elbow -> upper strut -> service claw
+      const elbowX = baseX + side * 8;
+      const elbowY = baseY - 34 + armSway;
+      const tipX = baseX - side * 14;
+      const tipY = baseY - 50 - armSway;
+
+      g.strokeStyle = '#0b1018';
+      g.lineWidth = 6;
+      g.beginPath();
+      g.moveTo(baseX, baseY - 10);
+      g.lineTo(elbowX, elbowY);
+      g.lineTo(tipX, tipY);
+      g.stroke();
+
+      g.strokeStyle = '#64748b';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(baseX, baseY - 10);
+      g.lineTo(elbowX, elbowY);
+      g.lineTo(tipX, tipY);
+      g.stroke();
+
+      // Amber servo joint + green laser scanner tip
+      g.fillStyle = '#f59e0b';
+      g.fillRect(elbowX - 2, elbowY - 2, 5, 5);
+      g.fillStyle = '#22c55e';
+      g.fillRect(tipX - 2, tipY - 2, 4, 4);
+    }
+
+    // 6. Ship Shadow & Thruster Reflection on Pad
+    const colA = state.shipId === 'aegis' ? '#f59e0b' : state.shipId === 'spectre' ? '#10b981' : '#0ea5e9';
+    const colB = state.shipId === 'aegis' ? '#fef08a' : state.shipId === 'spectre' ? '#a7f3d0' : '#bae6fd';
+    g.fillStyle = 'rgba(4, 8, 14, 0.65)';
+    g.fillRect(cx - 34, padY + 2, 68, 14);
+    g.fillStyle = state.shipId === 'aegis' ? 'rgba(245, 158, 11, 0.28)' : state.shipId === 'spectre' ? 'rgba(16, 185, 129, 0.28)' : 'rgba(56, 189, 248, 0.28)';
+    g.fillRect(cx - 24, padY + 12, 48, 8);
+
+    // 7. Hovering 32-Bit Starfighter Sprite + Twin Animated Thrusters
+    const frameKey = Math.sin(state.time * 1.1) > 0.55 ? 'right' : Math.sin(state.time * 1.1) < -0.55 ? 'left' : 'center';
     const sprite = this.shipFrames[state.shipId][frameKey];
     const scale = 3;
     const sw = sprite.width * scale;
     const sh = sprite.height * scale;
 
-    // Animated twin pixel exhaust flames
-    const flameH = 22 + Math.round(Math.sin(state.time * 32) * 8);
-    const colA = state.shipId === 'aegis' ? '#f59e0b' : state.shipId === 'spectre' ? '#10b981' : '#0ea5e9';
-    const colB = state.shipId === 'aegis' ? '#fef08a' : state.shipId === 'spectre' ? '#a7f3d0' : '#bae6fd';
+    const flameH = 20 + Math.round(Math.sin(state.time * 32) * 7);
     for (const off of [-14, 14]) {
-      pxPoly(g, [[cx + off - 6, cy + 48], [cx + off, cy + 48 + flameH], [cx + off + 6, cy + 48]], colA);
-      pxPoly(g, [[cx + off - 3, cy + 48], [cx + off, cy + 48 + Math.round(flameH * 0.65)], [cx + off + 3, cy + 48]], colB);
+      pxPoly(g, [[cx + off - 6, cy + 44], [cx + off, cy + 44 + flameH], [cx + off + 6, cy + 44]], colA);
+      pxPoly(g, [[cx + off - 3, cy + 44], [cx + off, cy + 44 + Math.round(flameH * 0.65)], [cx + off + 3, cy + 44]], colB);
     }
 
-    // Crisp retro corner bracket
-    g.fillStyle = 'rgba(250, 204, 21, 0.6)';
-    const bx = 70;
-    const by = 70;
-    g.fillRect(cx - bx, cy - by, 14, 2);
-    g.fillRect(cx - bx, cy - by, 2, 14);
-    g.fillRect(cx + bx - 14, cy - by, 14, 2);
-    g.fillRect(cx + bx - 2, cy - by, 2, 14);
-    g.fillRect(cx - bx, cy + by - 2, 14, 2);
-    g.fillRect(cx - bx, cy + by - 14, 2, 14);
-    g.fillRect(cx + bx - 14, cy + by - 2, 14, 2);
-    g.fillRect(cx + bx - 2, cy + by - 14, 2, 14);
-
     g.drawImage(sprite, Math.round(cx - sw / 2), Math.round(cy - sh / 2), sw, sh);
+
+    // 8. Saturn Tactical Amber Corner Targeting Brackets + Crosshair Ticks
+    const bx = 76;
+    const by = 66;
+    g.fillStyle = '#090d14';
+    // Dark outline behind brackets for razor-sharp contrast
+    g.fillRect(cx - bx - 1, cy - by - 1, 18, 4);
+    g.fillRect(cx - bx - 1, cy - by - 1, 4, 18);
+    g.fillRect(cx + bx - 17, cy - by - 1, 18, 4);
+    g.fillRect(cx + bx - 3, cy - by - 1, 4, 18);
+    g.fillRect(cx - bx - 1, cy + by - 3, 18, 4);
+    g.fillRect(cx - bx - 1, cy + by - 17, 4, 18);
+    g.fillRect(cx + bx - 17, cy + by - 3, 18, 4);
+    g.fillRect(cx + bx - 3, cy + by - 17, 4, 18);
+
+    g.fillStyle = '#f59e0b';
+    g.fillRect(cx - bx, cy - by, 16, 2);
+    g.fillRect(cx - bx, cy - by, 2, 16);
+    g.fillRect(cx + bx - 16, cy - by, 16, 2);
+    g.fillRect(cx + bx - 2, cy - by, 2, 16);
+    g.fillRect(cx - bx, cy + by - 2, 16, 2);
+    g.fillRect(cx - bx, cy + by - 16, 2, 16);
+    g.fillRect(cx + bx - 16, cy + by - 2, 16, 2);
+    g.fillRect(cx + bx - 2, cy + by - 16, 2, 16);
+
+    // Mid-edge tactical crosshair ticks
+    g.fillStyle = '#fbbf24';
+    g.fillRect(cx - 5, cy - by, 10, 1);
+    g.fillRect(cx, cy - by - 4, 1, 9);
+    g.fillRect(cx - 5, cy + by - 1, 10, 1);
+    g.fillRect(cx, cy + by - 5, 1, 9);
+    g.fillRect(cx - bx - 4, cy, 9, 1);
+    g.fillRect(cx + bx - 5, cy, 9, 1);
   }
 
   private drawPlayer(g: CanvasRenderingContext2D, state: CanvasRenderState): void {

@@ -1289,6 +1289,865 @@ body[data-theme='pixel'] .launch-btn {
   font-weight: 600;
 }
 
+/* Pixel-only tactical chrome (hidden in 3D Sci-Fi mode) */
+.spec-header,
+.spec-bars,
+.deck-header-bar,
+.launch-sub,
+.upgrade-icon-box {
+  display: none;
+}
+
+.upgrade-head-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ==========================================================================
+   32-BIT SATURN / PS1 TACTICAL MILITARY HUD (PIXEL 32-BIT MODE)
+   ========================================================================== */
+body[data-theme='pixel'] {
+  --font-display: 'Press Start 2P', monospace;
+  --font-hud: 'Silkscreen', monospace;
+  --font-body: 'Silkscreen', monospace;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --px-steel-hi: #5b6d82;
+  --px-steel-mid: #2b3644;
+  --px-steel-dark: #18202a;
+  --px-steel-deep: #0b1016;
+  --px-phosphor-bg: #09171a;
+  --px-phosphor-grid: rgba(52, 211, 153, 0.08);
+  --px-emerald: #22c55e;
+  --px-emerald-hi: #4ade80;
+  --px-amber: #f59e0b;
+  --px-amber-hi: #fbbf24;
+  -webkit-font-smoothing: none;
+  text-rendering: geometricPrecision;
+}
+
+body[data-theme='pixel'] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 0 !important;
+}
+
+/* Subtle CRT scanline sheen across UI layer in Pixel mode */
+body[data-theme='pixel'] #ui-layer::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.09) 2px,
+    rgba(0, 0, 0, 0.09) 4px
+  );
+  z-index: 1;
+}
+
+body[data-theme='pixel'] .hangar-shell {
+  padding: 0;
+  gap: 0;
+  position: relative;
+  z-index: 2;
+}
+
+/* ---------- DOCKED RIVETED GUNMETAL TOP BAR ---------- */
+body[data-theme='pixel'] .topbar {
+  padding: 6px 12px;
+  background: linear-gradient(180deg, #344252 0%, #242e3b 52%, #1b232e 100%);
+  border-bottom: 3px solid #090d13;
+  box-shadow:
+    inset 0 2px 0 #5f738a,
+    inset 0 -2px 0 #121821,
+    0 4px 0 rgba(5, 8, 12, 0.8);
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+body[data-theme='pixel'] .brand-lockup {
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+body[data-theme='pixel'] .brand-emblem {
+  width: 32px;
+  height: 32px;
+  background: var(--px-steel-deep);
+  border: 2px solid var(--px-steel-hi);
+  box-shadow: inset 2px 2px 0 #05080c, 2px 2px 0 #05080c;
+  color: var(--px-amber-hi);
+}
+
+body[data-theme='pixel'] .brand-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 48%, #7c8ea3 54%, #bae6fd 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(2px 2px 0 #070b10);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+body[data-theme='pixel'] .brand-sub {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.56rem;
+  letter-spacing: 0.05em;
+  color: var(--px-emerald-hi);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+body[data-theme='pixel'] .style-switcher {
+  background: var(--px-steel-deep);
+  border: 2px solid #48586b;
+  padding: 2px;
+  gap: 3px;
+  box-shadow: inset 2px 2px 0 #05080c;
+  flex-shrink: 0;
+}
+
+body[data-theme='pixel'] .style-pill {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+  font-weight: 700;
+  padding: 5px 8px;
+  white-space: nowrap;
+  background: #1d2633;
+  color: #94a3b8;
+  border: 2px solid #354354;
+  box-shadow: inset 1px 1px 0 #4d5f75, inset -1px -1px 0 #0c1118;
+}
+
+body[data-theme='pixel'] .style-pill.active {
+  background: linear-gradient(180deg, #4a3412 0%, #2a1d0a 100%);
+  color: #fde68a;
+  border: 2px solid var(--px-amber-hi);
+  box-shadow:
+    inset 1px 1px 0 #fef08a,
+    inset -1px -1px 0 #78350f,
+    0 0 10px rgba(245, 158, 11, 0.45);
+}
+
+body[data-theme='pixel'] .topbar-stats {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+body[data-theme='pixel'] .stat-chip {
+  height: 30px;
+  padding: 0 7px;
+  background: var(--px-phosphor-bg);
+  border: 2px solid #475769;
+  box-shadow: inset 2px 2px 0 #050c0e, 0 2px 0 #070a0f;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+body[data-theme='pixel'] .stat-chip.gamepad-chip {
+  border-color: var(--px-emerald);
+  background: #0a2016;
+  color: #86efac;
+}
+
+body[data-theme='pixel'] .icon-btn {
+  height: 30px;
+  padding: 0 7px;
+  background: #1a232e;
+  border: 2px solid #47586c;
+  box-shadow: inset 1px 1px 0 #5b6d82, inset -1px -1px 0 #0c1118, 0 2px 0 #06090e;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+body[data-theme='pixel'] .icon-btn.active {
+  background: #0c221a;
+  border-color: var(--px-emerald);
+  color: #86efac;
+  box-shadow: inset 1px 1px 0 #4ade80, inset -1px -1px 0 #064e3b, 0 2px 0 #06090e;
+}
+
+body[data-theme='pixel'] .hangar-main {
+  padding: 14px 18px 16px;
+}
+
+/* ---------- BOTTOM-LEFT SHIP SPECIFICATION PANEL ---------- */
+body[data-theme='pixel'] .viewport-caption {
+  max-width: 390px;
+  padding: 0;
+  background: linear-gradient(180deg, #2d3846 0%, #1d2530 100%);
+  border: 2px solid #5c6f84;
+  box-shadow:
+    inset 2px 2px 0 #6f8399,
+    inset -2px -2px 0 #0d1219,
+    0 5px 0 #06090e;
+  overflow: hidden;
+}
+
+body[data-theme='pixel'] .spec-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: #171f29;
+  border-bottom: 2px solid #495a6e;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e2e8f0;
+}
+
+body[data-theme='pixel'] .viewport-caption-tag {
+  display: none;
+}
+
+body[data-theme='pixel'] .viewport-caption-name {
+  margin: 8px 10px 0;
+  padding: 8px 10px 4px;
+  background:
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    var(--px-phosphor-bg);
+  border: 2px solid #2b4447;
+  border-bottom: none;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.78rem;
+  color: var(--px-amber-hi);
+  text-shadow: 2px 2px 0 #040a0c;
+}
+
+body[data-theme='pixel'] .spec-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 10px;
+  padding: 6px 10px;
+  background:
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    var(--px-phosphor-bg);
+  border-left: 2px solid #2b4447;
+  border-right: 2px solid #2b4447;
+}
+
+body[data-theme='pixel'] .spec-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-theme='pixel'] .spec-lbl {
+  width: 68px;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  color: #94a3b8;
+}
+
+body[data-theme='pixel'] .spec-segs {
+  display: flex;
+  gap: 3px;
+}
+
+body[data-theme='pixel'] .spec-seg {
+  width: 14px;
+  height: 8px;
+  background: #102427;
+  border: 1px solid #294549;
+}
+
+body[data-theme='pixel'] .spec-seg.filled {
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  border-color: #fef08a;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.45);
+}
+
+body[data-theme='pixel'] .viewport-caption-meta {
+  margin: 0 10px;
+  padding: 4px 10px 6px;
+  background: var(--px-phosphor-bg);
+  border-left: 2px solid #2b4447;
+  border-right: 2px solid #2b4447;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  color: #86efac;
+}
+
+body[data-theme='pixel'] .controls-hint-row {
+  margin: 0 10px 10px;
+  padding: 6px 10px;
+  background: #071214;
+  border: 2px solid #2b4447;
+  border-top: 1px solid #1d363a;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+  gap: 8px;
+}
+
+body[data-theme='pixel'] .keycap {
+  background: #1d2938;
+  border: 1px solid var(--px-amber);
+  color: var(--px-amber-hi);
+  padding: 1px 5px;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.58rem;
+}
+
+/* ---------- RIGHT-SIDE TACTICAL COMMAND DECK ---------- */
+body[data-theme='pixel'] .command-panel {
+  width: 472px;
+  background: linear-gradient(180deg, #323f4f 0%, #212a36 100%);
+  border: 3px solid #596b80;
+  box-shadow:
+    inset 2px 2px 0 #70849c,
+    inset -2px -2px 0 #0d121a,
+    0 6px 0 #06090f;
+}
+
+body[data-theme='pixel'] .panel-tabs {
+  padding: 6px 8px 0;
+  gap: 5px;
+  background: #18202a;
+  border-bottom: 2px solid #4e6075;
+}
+
+body[data-theme='pixel'] .tab-btn {
+  padding: 9px 6px;
+  background: #232d3b;
+  border: 2px solid #48586c;
+  border-bottom: none;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  box-shadow: inset 1px 1px 0 #5b6d82;
+}
+
+body[data-theme='pixel'] .tab-btn.active {
+  background: #302614;
+  color: #fde68a;
+  border-color: var(--px-amber-hi);
+  box-shadow: inset 0 2px 0 #fef08a, 0 0 10px rgba(245, 158, 11, 0.35);
+}
+
+body[data-theme='pixel'] .deck-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 12px;
+  background: linear-gradient(180deg, #273240 0%, #1d2530 100%);
+  border-bottom: 2px solid #0e141c;
+}
+
+body[data-theme='pixel'] .deck-title-pill {
+  padding: 3px 14px;
+  background: #0d141c;
+  border: 2px solid #4c5f74;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #e2e8f0;
+  box-shadow: inset 1px 1px 0 #05080c;
+}
+
+body[data-theme='pixel'] .deck-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+body[data-theme='pixel'] .led {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #080c11;
+}
+
+body[data-theme='pixel'] .led.green {
+  background: #4ade80;
+  box-shadow: 0 0 6px #22c55e;
+}
+
+body[data-theme='pixel'] .led.amber {
+  background: #fbbf24;
+  box-shadow: 0 0 6px #f59e0b;
+}
+
+body[data-theme='pixel'] .led.red {
+  background: #f87171;
+  box-shadow: 0 0 6px #ef4444;
+}
+
+body[data-theme='pixel'] .panel-body {
+  margin: 8px;
+  padding: 10px;
+  background:
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
+    var(--px-phosphor-bg);
+  border: 2px solid #2b4447;
+  box-shadow: inset 3px 3px 0 #040b0d;
+  gap: 9px;
+}
+
+/* ---------- UPGRADE ITEMS (SATURN TACTICAL) ---------- */
+body[data-theme='pixel'] .upgrade-item {
+  padding: 9px 10px;
+  background: rgba(11, 27, 30, 0.92);
+  border: 2px solid #355256;
+  box-shadow: inset 1px 1px 0 #4a6f75, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
+  gap: 8px;
+}
+
+body[data-theme='pixel'] .upgrade-icon-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, #1f2b38 0%, #101822 100%);
+  border: 2px solid #53667c;
+  box-shadow: inset 1px 1px 0 #6e839b, inset -1px -1px 0 #080c12;
+  padding: 4px;
+}
+
+body[data-theme='pixel'] .upgrade-icon-box svg {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+body[data-theme='pixel'] .upgrade-name {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f1f5f9;
+}
+
+body[data-theme='pixel'] .upgrade-stat {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.64rem;
+  color: var(--px-emerald-hi);
+}
+
+body[data-theme='pixel'] .upgrade-item[data-tone='amber'] .upgrade-stat {
+  color: var(--px-amber-hi);
+}
+
+body[data-theme='pixel'] .upgrade-desc {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.58rem;
+  line-height: 1.35;
+  color: #8ba3ae;
+}
+
+body[data-theme='pixel'] .level-bars {
+  gap: 4px;
+}
+
+body[data-theme='pixel'] .level-seg {
+  height: 10px;
+  background: #0d1f23;
+  border: 1px solid #2b4a4e;
+}
+
+body[data-theme='pixel'] .upgrade-item[data-tone='emerald'] .level-seg.filled {
+  background: linear-gradient(180deg, #86efac 0%, #22c55e 55%, #15803d 100%);
+  border-color: #bbf7d0;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.5);
+}
+
+body[data-theme='pixel'] .upgrade-item[data-tone='amber'] .level-seg.filled {
+  background: linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%);
+  border-color: #fef9c3;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+}
+
+body[data-theme='pixel'] .upgrade-buy-btn {
+  min-width: 96px;
+  padding: 8px 10px;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: linear-gradient(180deg, #1b4d32 0%, #113221 100%);
+  border: 2px solid #4ade80;
+  color: #fef08a;
+  box-shadow: inset 1px 1px 0 #86efac, inset -1px -1px 0 #072013, 0 3px 0 #06120c;
+}
+
+body[data-theme='pixel'] .upgrade-buy-btn[data-tone='amber'] {
+  background: linear-gradient(180deg, #5c3a0f 0%, #3a2308 100%);
+  border-color: #fbbf24;
+  color: #fef08a;
+  box-shadow: inset 1px 1px 0 #fde68a, inset -1px -1px 0 #261605, 0 3px 0 #140b03;
+}
+
+body[data-theme='pixel'] .upgrade-buy-btn.maxed {
+  background: #102a1d;
+  border-color: #22c55e;
+  color: #86efac;
+  box-shadow: inset 1px 1px 0 #15803d;
+}
+
+/* ---------- MISSIONS & SHIPYARD CARDS (SATURN TACTICAL) ---------- */
+body[data-theme='pixel'] .stage-card,
+body[data-theme='pixel'] .ship-card {
+  background: rgba(11, 27, 30, 0.92);
+  border: 2px solid #355256;
+  box-shadow: inset 1px 1px 0 #4a6f75, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
+  padding: 10px;
+}
+
+body[data-theme='pixel'] .stage-card.selected,
+body[data-theme='pixel'] .ship-card.selected {
+  background: rgba(20, 42, 42, 0.96);
+  border-color: var(--px-amber-hi);
+  box-shadow: inset 1px 1px 0 #fef08a, 0 0 10px rgba(245, 158, 11, 0.3), 0 3px 0 #050c0e;
+}
+
+body[data-theme='pixel'] .stage-code {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.64rem;
+  color: var(--px-emerald-hi);
+}
+
+body[data-theme='pixel'] .stage-name,
+body[data-theme='pixel'] .ship-name {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.72rem;
+  color: #f8fafc;
+  margin: 4px 0;
+  line-height: 1.35;
+}
+
+body[data-theme='pixel'] .stage-desc,
+body[data-theme='pixel'] .boss-tag,
+body[data-theme='pixel'] .ship-role,
+body[data-theme='pixel'] .medal-legend-item {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+}
+
+body[data-theme='pixel'] .medal-dot {
+  border: 1px solid #355256;
+  background: #081517;
+  font-family: 'Silkscreen', monospace;
+}
+
+body[data-theme='pixel'] .medal-dot.earned {
+  border-color: var(--px-amber-hi);
+  background: #3a260a;
+  color: #fde047;
+}
+
+body[data-theme='pixel'] .diff-btn {
+  background: #18232d;
+  border: 2px solid #425669;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.66rem;
+  box-shadow: inset 1px 1px 0 #586e85, 0 2px 0 #060a0f;
+}
+
+body[data-theme='pixel'] .diff-btn.selected {
+  background: #33240d;
+  border-color: var(--px-amber-hi);
+  color: #fde68a;
+}
+
+body[data-theme='pixel'] .ship-stat-box,
+body[data-theme='pixel'] .medal-legend {
+  background: #071316;
+  border: 1px solid #2b494e;
+}
+
+body[data-theme='pixel'] .ship-stat-lbl,
+body[data-theme='pixel'] .ship-stat-val {
+  font-family: 'Silkscreen', monospace;
+}
+
+body[data-theme='pixel'] .ship-action-btn {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  border: 2px solid #4ade80;
+  background: #143826;
+  color: #bbf7d0;
+  box-shadow: 0 2px 0 #06140d;
+}
+
+body[data-theme='pixel'] .ship-action-btn.buy {
+  border-color: var(--px-amber-hi);
+  background: #4a300c;
+  color: #fef08a;
+}
+
+/* ---------- HAZARD-STRIPED SATURN LAUNCH BUTTON ---------- */
+body[data-theme='pixel'] .panel-footer {
+  padding: 8px 10px 10px;
+  background: #1b242f;
+  border-top: 2px solid #48596d;
+}
+
+body[data-theme='pixel'] .launch-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 12px;
+  background:
+    linear-gradient(180deg, #1b1710 0%, #100e09 100%) padding-box,
+    repeating-linear-gradient(-45deg, #f59e0b 0px, #f59e0b 8px, #12171e 8px, #12171e 16px) border-box;
+  border: 6px solid transparent;
+  outline: 2px solid #f59e0b;
+  outline-offset: -2px;
+  box-shadow: 0 4px 0 #070a0f, 0 0 16px rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+body[data-theme='pixel'] .launch-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+body[data-theme='pixel'] .launch-main {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+  text-shadow: 2px 2px 0 #000000;
+}
+
+body[data-theme='pixel'] .launch-sub {
+  display: block;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  color: #4ade80;
+}
+
+/* ---------- IN-FLIGHT SATURN TACTICAL HUD ---------- */
+body[data-theme='pixel'] .hud-panel,
+body[data-theme='pixel'] .boss-hud {
+  background:
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    rgba(9, 23, 26, 0.92);
+  border: 2px solid #596c82;
+  box-shadow:
+    inset 1px 1px 0 #70849c,
+    inset -1px -1px 0 #0a1016,
+    0 4px 0 #05080d;
+}
+
+body[data-theme='pixel'] .hud-score {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.88rem;
+  color: #fde68a;
+  text-shadow: 2px 2px 0 #040a0c;
+}
+
+body[data-theme='pixel'] .hud-label,
+body[data-theme='pixel'] .hud-metric-line,
+body[data-theme='pixel'] .boss-hud-name {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.68rem;
+}
+
+body[data-theme='pixel'] .hull-bar-track,
+body[data-theme='pixel'] .boss-hp-track,
+body[data-theme='pixel'] .stage-progress-track {
+  background: #071214;
+  border: 2px solid #355256;
+  height: 12px;
+  padding: 1px;
+}
+
+body[data-theme='pixel'] .hull-bar-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    #4ade80 0px,
+    #22c55e 8px,
+    #071214 8px,
+    #071214 10px
+  );
+}
+
+body[data-theme='pixel'] .hull-bar-fill.warn {
+  background: repeating-linear-gradient(
+    90deg,
+    #fde047 0px,
+    #f59e0b 8px,
+    #071214 8px,
+    #071214 10px
+  );
+}
+
+body[data-theme='pixel'] .hull-bar-fill.danger {
+  background: repeating-linear-gradient(
+    90deg,
+    #fca5a5 0px,
+    #ef4444 8px,
+    #071214 8px,
+    #071214 10px
+  );
+}
+
+body[data-theme='pixel'] .boss-hp-fill {
+  background: repeating-linear-gradient(
+    90deg,
+    #fb7185 0px,
+    #e11d48 10px,
+    #071214 10px,
+    #071214 12px
+  );
+}
+
+body[data-theme='pixel'] .powerup-btn {
+  background: linear-gradient(180deg, #24303e 0%, #141c26 100%);
+  border: 2px solid #5a6e85;
+  box-shadow: inset 1px 1px 0 #7489a1, inset -1px -1px 0 #0a0f16, 0 4px 0 #05080d;
+}
+
+body[data-theme='pixel'] .powerup-btn svg {
+  width: 26px;
+  height: 26px;
+  image-rendering: pixelated;
+}
+
+body[data-theme='pixel'] .powerup-btn.active-ability {
+  border-color: var(--px-amber-hi);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.55), 0 4px 0 #05080d;
+}
+
+body[data-theme='pixel'] .powerup-key,
+body[data-theme='pixel'] .powerup-count,
+body[data-theme='pixel'] .powerup-label {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+}
+
+/* ---------- PAUSE & DEBRIEF MODALS (SATURN TACTICAL) ---------- */
+body[data-theme='pixel'] .modal-backdrop {
+  background: rgba(4, 9, 14, 0.78);
+}
+
+body[data-theme='pixel'] .modal-card {
+  background: linear-gradient(180deg, #2d3947 0%, #1b242f 100%);
+  border: 3px solid #60748a;
+  box-shadow:
+    inset 2px 2px 0 #7a90a8,
+    inset -2px -2px 0 #0c1118,
+    0 8px 0 #05080d;
+  padding: 20px;
+}
+
+body[data-theme='pixel'] .modal-kicker {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.68rem;
+  color: var(--px-emerald-hi);
+}
+
+body[data-theme='pixel'] .modal-kicker.fail {
+  color: #f87171;
+}
+
+body[data-theme='pixel'] .modal-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 1.08rem;
+  color: #fde68a;
+  text-shadow: 3px 3px 0 #06090f;
+  margin-top: 6px;
+}
+
+body[data-theme='pixel'] .pause-row,
+body[data-theme='pixel'] .debrief-stat,
+body[data-theme='pixel'] .debrief-medal {
+  background:
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    var(--px-phosphor-bg);
+  border: 2px solid #355256;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.72rem;
+}
+
+body[data-theme='pixel'] .debrief-stat-lbl {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.6rem;
+}
+
+body[data-theme='pixel'] .debrief-stat-val {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.84rem;
+  margin-top: 4px;
+}
+
+body[data-theme='pixel'] .debrief-medal.earned {
+  border-color: var(--px-amber-hi);
+  background: #2b200c;
+  color: #fde68a;
+}
+
+body[data-theme='pixel'] .btn-secondary {
+  background: linear-gradient(180deg, #2b3847 0%, #1a232e 100%);
+  border: 2px solid #5e7288;
+  box-shadow: inset 1px 1px 0 #7b90a8, inset -1px -1px 0 #0b1017, 0 3px 0 #06090f;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.72rem;
+}
+
+body[data-theme='pixel'] .btn-primary {
+  background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+  border: 2px solid #fef08a;
+  box-shadow: inset 1px 1px 0 #fef9c3, inset -1px -1px 0 #78350f, 0 3px 0 #06090f;
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.74rem;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #451a03;
+}
+
+body[data-theme='pixel'] .modal-pad-hint {
+  font-family: 'Silkscreen', monospace;
+  font-size: 0.62rem;
+  color: #94a3b8;
+}
+
+body[data-theme='pixel'] .world-callout,
+body[data-theme='pixel'] .boss-warning-title,
+body[data-theme='pixel'] .boss-warning-sub {
+  font-family: 'Press Start 2P', monospace;
+  text-shadow: 2px 2px 0 #000000;
+}
+
+body[data-theme='pixel'] .pad-focus {
+  outline: 3px solid #fbbf24 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(251, 191, 36, 0.35), 0 0 18px rgba(245, 158, 11, 0.55) !important;
+}
+
+@media (max-width: 1120px) {
+  body[data-theme='pixel'] .topbar,
+  body[data-theme='pixel'] .topbar-stats {
+    flex-wrap: wrap;
+  }
+}
+
 /* Responsive */
 @media (max-width: 900px) {
   .hangar-shell {
@@ -1308,5 +2167,8 @@ body[data-theme='pixel'] .launch-btn {
   }
   .brand-title {
     font-size: 1.15rem;
+  }
+  body[data-theme='pixel'] .command-panel {
+    width: 100%;
   }
 }

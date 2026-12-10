@@ -34,6 +34,28 @@ import type { VisualStyle } from '../types';
 type HangarTab = 'missions' | 'hangar' | 'shipyard';
 type ScreenState = 'hangar' | 'hud' | 'paused' | 'debrief';
 
+const UPGRADE_TONE: Record<UpgradeKey, 'emerald' | 'amber'> = {
+  hull: 'emerald',
+  mainCannon: 'amber',
+  wingCannons: 'emerald',
+  missiles: 'amber',
+  magnet: 'amber',
+  shield: 'emerald',
+  laser: 'amber',
+  megaBomb: 'amber',
+};
+
+const PIXEL_UPGRADE_ICONS: Record<UpgradeKey, string> = {
+  hull: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="4" y="1" width="8" height="2" fill="#e2e8f0"/><rect x="2" y="3" width="12" height="5" fill="#94a3b8"/><rect x="3" y="8" width="10" height="3" fill="#64748b"/><rect x="5" y="11" width="6" height="2" fill="#475569"/><rect x="7" y="13" width="2" height="2" fill="#334155"/><rect x="4" y="3" width="4" height="5" fill="#cbd5e1"/><rect x="5" y="4" width="2" height="3" fill="#4ade80"/></svg>`,
+  mainCannon: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="1" y="5" width="7" height="6" fill="#94a3b8"/><rect x="2" y="6" width="5" height="2" fill="#e2e8f0"/><rect x="8" y="6" width="5" height="4" fill="#64748b"/><rect x="8" y="6" width="5" height="1" fill="#cbd5e1"/><rect x="13" y="7" width="2" height="2" fill="#fbbf24"/><rect x="3" y="11" width="4" height="3" fill="#475569"/></svg>`,
+  wingCannons: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="3" width="8" height="3" fill="#94a3b8"/><rect x="2" y="3" width="8" height="1" fill="#e2e8f0"/><rect x="10" y="4" width="4" height="1" fill="#38bdf8"/><rect x="2" y="10" width="8" height="3" fill="#94a3b8"/><rect x="2" y="10" width="8" height="1" fill="#e2e8f0"/><rect x="10" y="11" width="4" height="1" fill="#38bdf8"/><rect x="3" y="6" width="4" height="4" fill="#475569"/><rect x="4" y="7" width="2" height="2" fill="#4ade80"/></svg>`,
+  missiles: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="2" fill="#ef4444"/><rect x="5" y="3" width="6" height="7" fill="#e2e8f0"/><rect x="5" y="3" width="2" height="7" fill="#ffffff"/><rect x="3" y="8" width="2" height="4" fill="#dc2626"/><rect x="11" y="8" width="2" height="4" fill="#dc2626"/><rect x="6" y="10" width="4" height="2" fill="#64748b"/><rect x="6" y="12" width="4" height="2" fill="#f59e0b"/><rect x="7" y="14" width="2" height="1" fill="#fef08a"/></svg>`,
+  magnet: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="2" width="3" height="9" fill="#ef4444"/><rect x="11" y="2" width="3" height="9" fill="#38bdf8"/><rect x="2" y="2" width="3" height="3" fill="#e2e8f0"/><rect x="11" y="2" width="3" height="3" fill="#e2e8f0"/><rect x="3" y="11" width="10" height="3" fill="#94a3b8"/><rect x="5" y="10" width="6" height="2" fill="#0c1518"/><rect x="7" y="4" width="2" height="2" fill="#facc15"/></svg>`,
+  shield: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="5" y="1" width="6" height="2" fill="#38bdf8"/><rect x="3" y="3" width="10" height="2" fill="#0ea5e9"/><rect x="2" y="5" width="12" height="6" fill="#0284c7"/><rect x="3" y="11" width="10" height="2" fill="#0ea5e9"/><rect x="5" y="13" width="6" height="2" fill="#38bdf8"/><rect x="5" y="5" width="6" height="6" fill="#bae6fd"/><rect x="7" y="6" width="2" height="4" fill="#ffffff"/></svg>`,
+  laser: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="14" fill="#f43f5e"/><rect x="7" y="1" width="2" height="14" fill="#fecdd3"/><rect x="3" y="5" width="10" height="2" fill="#fbbf24"/><rect x="4" y="11" width="8" height="2" fill="#fbbf24"/><rect x="7" y="5" width="2" height="2" fill="#ffffff"/></svg>`,
+  megaBomb: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="9" y="1" width="2" height="2" fill="#facc15"/><rect x="11" y="2" width="2" height="2" fill="#f97316"/><rect x="6" y="3" width="4" height="2" fill="#64748b"/><rect x="4" y="5" width="8" height="8" fill="#334155"/><rect x="3" y="6" width="10" height="6" fill="#1e293b"/><rect x="5" y="6" width="3" height="2" fill="#94a3b8"/><rect x="6" y="8" width="4" height="3" fill="#f59e0b"/><rect x="7" y="9" width="2" height="1" fill="#fef08a"/></svg>`,
+};
+
 export class SpaceForceUI {
   private readonly uiRoot: HTMLElement;
   private readonly fxLayer: HTMLElement;
@@ -515,6 +537,19 @@ export class SpaceForceUI {
     const editionLabel =
       style === 'pixel' ? 'Retro 32-Bit Pixel Art' : '3D Orbital Arcade Strike';
 
+    const deckTitle =
+      this.activeTab === 'missions'
+        ? 'MISSION SELECT'
+        : this.activeTab === 'hangar'
+          ? 'HANGAR DECK'
+          : 'SHIPYARD BAY';
+
+    const armorBars = Math.min(6, Math.max(1, Math.round(activeShip.hullMult * 4)));
+    const speedBars = Math.min(6, Math.max(1, Math.round(activeShip.speedMult * 4)));
+    const fireBars = Math.min(6, Math.max(1, Math.round(activeShip.damageMult * activeShip.fireRateMult * 4)));
+    const makeSpecSegs = (filled: number) =>
+      Array.from({ length: 6 }, (_, i) => `<span class="spec-seg ${i < filled ? 'filled' : ''}"></span>`).join('');
+
     this.uiRoot.innerHTML = `
       <div class="hangar-shell">
         <header class="topbar">
@@ -563,8 +598,17 @@ export class SpaceForceUI {
 
         <main class="hangar-main">
           <section class="viewport-caption">
+            <div class="spec-header">
+              <span>SHIP SPECIFICATION</span>
+              <span class="deck-leds" aria-hidden="true"><i class="led green"></i><i class="led amber"></i></span>
+            </div>
             <div class="viewport-caption-tag">${activeShip.codename} · READY</div>
             <div class="viewport-caption-name">${activeShip.name}</div>
+            <div class="spec-bars">
+              <div class="spec-bar-row"><span class="spec-lbl">ARMOR</span><span class="spec-segs">${makeSpecSegs(armorBars)}</span></div>
+              <div class="spec-bar-row"><span class="spec-lbl">SPEED</span><span class="spec-segs">${makeSpecSegs(speedBars)}</span></div>
+              <div class="spec-bar-row"><span class="spec-lbl">FIREPWR</span><span class="spec-segs">${makeSpecSegs(fireBars)}</span></div>
+            </div>
             <div class="viewport-caption-meta">
               Hull ${stats.maxHp} · ${stats.mainBarrels}x Plasma · Shield ${stats.shieldCharges} · Laser ${stats.laserCharges} · Bomb ${stats.bombCharges}
             </div>
@@ -596,6 +640,12 @@ export class SpaceForceUI {
               <button class="tab-btn ${this.activeTab === 'shipyard' ? 'active' : ''}" data-tab="shipyard">SHIPYARD</button>
             </nav>
 
+            <div class="deck-header-bar">
+              <span class="deck-leds" aria-hidden="true"><i class="led green"></i></span>
+              <span class="deck-title-pill">${deckTitle}</span>
+              <span class="deck-leds" aria-hidden="true"><i class="led amber"></i><i class="led red"></i></span>
+            </div>
+
             <div class="panel-body" id="panel-body">
               ${
                 this.activeTab === 'missions'
@@ -608,7 +658,8 @@ export class SpaceForceUI {
 
             <div class="panel-footer">
               <button id="btn-launch" class="launch-btn" ${isStageUnlocked(this.save, this.selectedStageId) ? '' : 'disabled'}>
-                LAUNCH · ${stageDef.code} (${this.selectedDifficulty.toUpperCase()})
+                <span class="launch-main">LAUNCH · ${stageDef.code} (${this.selectedDifficulty.toUpperCase()})</span>
+                <span class="launch-sub">READY TO SORTIE</span>
               </button>
             </div>
           </aside>
@@ -684,21 +735,26 @@ export class SpaceForceUI {
       const maxed = lvl >= u.maxLevel;
       const cost = getUpgradeCost(u, lvl);
       const affordable = this.save.stars >= cost;
+      const tone = UPGRADE_TONE[u.key];
       const segs = Array.from({ length: u.maxLevel }, (_, idx) =>
         `<span class="level-seg ${idx < lvl ? 'filled' : ''}"></span>`
       ).join('');
 
       return `
-        <div class="upgrade-item">
+        <div class="upgrade-item" data-tone="${tone}">
           <div class="upgrade-top">
-            <div>
-              <div class="upgrade-name">${u.name}</div>
-              <div class="upgrade-stat">${u.formatStat(lvl)}</div>
-              <div class="upgrade-desc">${u.shortDesc}</div>
+            <div class="upgrade-head-left">
+              <div class="upgrade-icon-box" aria-hidden="true">${PIXEL_UPGRADE_ICONS[u.key]}</div>
+              <div>
+                <div class="upgrade-name">${u.name}</div>
+                <div class="upgrade-stat">${u.formatStat(lvl)}</div>
+                <div class="upgrade-desc">${u.shortDesc}</div>
+              </div>
             </div>
             <button
               class="upgrade-buy-btn ${maxed ? 'maxed' : ''}"
               data-upgrade="${u.key}"
+              data-tone="${tone}"
               ${maxed || !affordable ? 'disabled' : ''}
             >
               ${maxed ? 'MAXED' : `★ ${cost}`}
@@ -873,6 +929,17 @@ export class SpaceForceUI {
   }
 
   private renderHudShell(): void {
+    const isPixel = this.save.visualStyle === 'pixel';
+    const shieldSvg = isPixel
+      ? PIXEL_UPGRADE_ICONS.shield
+      : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/></svg>`;
+    const laserSvg = isPixel
+      ? PIXEL_UPGRADE_ICONS.laser
+      : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>`;
+    const bombSvg = isPixel
+      ? PIXEL_UPGRADE_ICONS.megaBomb
+      : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2"><circle cx="12" cy="13" r="7"/><path d="M12 6V2M17 7l2-2M7 7L5 5"/></svg>`;
+
     this.uiRoot.innerHTML = `
       <div class="hud-shell">
         <div class="hud-top">
@@ -915,9 +982,7 @@ export class SpaceForceUI {
             <button class="powerup-btn" id="btn-ability-shield" title="Energy Shield (1 / Q / LB / A)">
               <span class="powerup-key">${this.gamepadConnected ? 'LB' : '1'}</span>
               <span class="powerup-count" id="count-shield">1</span>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
-                <path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/>
-              </svg>
+              ${shieldSvg}
               <span class="powerup-label">Shield</span>
               <div class="powerup-active-bar" id="bar-shield" style="width: 0%"></div>
             </button>
@@ -925,9 +990,7 @@ export class SpaceForceUI {
             <button class="powerup-btn" id="btn-ability-laser" title="Orbital Laser (2 / E / RB / X)">
               <span class="powerup-key">${this.gamepadConnected ? 'RB' : '2'}</span>
               <span class="powerup-count" id="count-laser">1</span>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2">
-                <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>
-              </svg>
+              ${laserSvg}
               <span class="powerup-label">Laser</span>
               <div class="powerup-active-bar" id="bar-laser" style="width: 0%"></div>
             </button>
@@ -935,10 +998,7 @@ export class SpaceForceUI {
             <button class="powerup-btn" id="btn-ability-bomb" title="Mega Bomb (3 / R / RT / B)">
               <span class="powerup-key">${this.gamepadConnected ? 'RT' : '3'}</span>
               <span class="powerup-count" id="count-bomb">1</span>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2">
-                <circle cx="12" cy="13" r="7"/>
-                <path d="M12 6V2M17 7l2-2M7 7L5 5"/>
-              </svg>
+              ${bombSvg}
               <span class="powerup-label">Bomb</span>
             </button>
           </div>
