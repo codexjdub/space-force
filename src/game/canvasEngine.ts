@@ -210,6 +210,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private dragShipStartZ = 5.6;
   private usePointerControl = false;
   private controlMode: ControlMode = 'follow';
+  private hitStopTimer = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -265,6 +266,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.saveRef = save;
     this.stageId = stageId;
     this.difficulty = difficulty;
+    this.hitStopTimer = 0;
     this.clearCombatEntities();
     this.setHangarPreview(save.selectedShip, stageId);
 
@@ -550,7 +552,11 @@ export class CanvasArcadeEngine implements IGameEngine {
       this.scrollOffset += dt * 1.25;
       this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
     } else if (this.mode === 'playing') {
-      this.updateCombat(dt);
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      } else {
+        this.updateCombat(dt);
+      }
     } else if (this.mode === 'debrief') {
       this.scrollOffset += dt * 1.2;
       this.updateParticles(dt);
@@ -1450,6 +1456,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       this.spawnExplosion(sp.x, sp.z, '#f97316', 1.9);
       this.audio.playExplosion('medium');
       this.screenShake = Math.max(this.screenShake, 0.55);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.048);
       this.spawnStarBurst(sp.x, sp.z, 10);
       this.spawnRandomPickup(sp.x, sp.z);
       this.emitWorldCallout('TURRET DESTROYED!', sp.x, sp.z, 'gold');
@@ -1464,6 +1471,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       b.phase = 2;
       this.spawnRing(b.x, b.z, '#f43f5e', 3.5);
       this.audio.playBossWarning();
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.06);
       this.emitWorldCallout('BOSS PHASE 2!', b.x, b.z + 1.5, 'red');
     }
 
@@ -1471,6 +1479,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       b.hp = 0;
       b.dying = true;
       b.deathTimer = 1.45;
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.075);
       b.beamState = 'idle';
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         if (!this.projectiles[i].fromPlayer) this.projectiles.splice(i, 1);

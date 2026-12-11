@@ -172,6 +172,7 @@ export class SpaceForceUI {
     }
 
     document.body.dataset.theme = style;
+    this.audio.setVisualStyle(style);
     const callbacks = this.buildEngineCallbacks();
 
     if (style === '3d') {

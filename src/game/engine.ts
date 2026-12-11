@@ -203,6 +203,9 @@ export class SpaceForceEngine {
   private gamepadState: GamepadFrameState | null = null;
 
   private readonly worldGroup = new THREE.Group();
+  private readonly hangarBayGroup = new THREE.Group();
+  private hangarScanRing!: THREE.Mesh;
+  private hangarBeacons: THREE.Mesh[] = [];
   private readonly flashLight: THREE.PointLight;
   private readonly laserLight: THREE.PointLight;
 
@@ -265,6 +268,7 @@ export class SpaceForceEngine {
   private autoShieldUsed = false;
   private missionUnlockedCards: PilotCardId[] = [];
   private screenShake = 0;
+  private hitStopTimer = 0;
 
   // Active entities
   private projectiles: Projectile[] = [];
@@ -332,7 +336,7 @@ export class SpaceForceEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.04;
 
     // Scene & Camera
     this.scene = new THREE.Scene();
@@ -342,26 +346,26 @@ export class SpaceForceEngine {
     // Studio IBL environment so metallic 3D enemies and ships catch bright specular highlights
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.65;
+    this.scene.environmentIntensity = 0.52;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 160);
     this.camera.position.set(0, 24.5, 11.8);
     this.camera.lookAt(0, 0, -1.8);
 
-    // Lighting rig
-    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x1e293b, 1.35);
+    // Lighting rig — crisp metallic definition without washing out bright white hulls
+    const hemi = new THREE.HemisphereLight(0xbae6fd, 0x1e293b, 1.15);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 2.0);
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.55);
     keyLight.position.set(10, 26, 14);
     this.scene.add(keyLight);
 
-    const frontFill = new THREE.DirectionalLight(0xfef3c7, 0.95);
+    const frontFill = new THREE.DirectionalLight(0xfef3c7, 0.72);
     frontFill.position.set(-10, 18, 16);
     this.scene.add(frontFill);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.25);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
@@ -373,19 +377,21 @@ export class SpaceForceEngine {
     this.laserLight.position.set(0, 2, 0);
     this.scene.add(this.laserLight);
 
-    // Environment & World
+    // Environment, Drydock Hangar Bay & World
     this.env = new SpaceEnvironment();
     this.scene.add(this.env.group);
+    this.buildHangarBay();
+    this.scene.add(this.hangarBayGroup);
     this.scene.add(this.worldGroup);
 
-    // Post-processing with tuned UnrealBloomPass
+    // Post-processing with tuned UnrealBloomPass (blooms emissive plasma/shields, preserves hull detail)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.36,
-      0.34,
-      0.9
+      0.28,
+      0.32,
+      1.05
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -398,6 +404,117 @@ export class SpaceForceEngine {
     this.bindEvents();
     this.lastFrameTime = performance.now();
     this.loop(this.lastFrameTime);
+  }
+
+  private buildHangarBay(): void {
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.78,
+      roughness: 0.34,
+    });
+    const darkDeckMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      metalness: 0.65,
+      roughness: 0.52,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      metalness: 0.82,
+      roughness: 0.28,
+    });
+    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const amberGlowMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+    // Octagonal drydock launch platform
+    const outerPad = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 3.25, 0.34, 8), steelMat);
+    outerPad.position.y = -0.17;
+    this.hangarBayGroup.add(outerPad);
+
+    const innerDeck = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.05, 0.38, 8), darkDeckMat);
+    innerDeck.position.y = -0.16;
+    this.hangarBayGroup.add(innerDeck);
+
+    // Illuminated cyan holographic launch ring
+    const launchRing = new THREE.Mesh(new THREE.TorusGeometry(2.12, 0.045, 8, 32), cyanGlowMat);
+    launchRing.rotation.x = Math.PI / 2;
+    launchRing.position.y = 0.04;
+    this.hangarBayGroup.add(launchRing);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.025, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.75 })
+    );
+    innerRing.rotation.x = Math.PI / 2;
+    innerRing.position.y = 0.05;
+    this.hangarBayGroup.add(innerRing);
+
+    // 8 amber perimeter hazard strips
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.14), amberGlowMat);
+      strip.position.set(Math.cos(a) * 2.65, 0.02, Math.sin(a) * 2.65);
+      strip.rotation.y = -a + Math.PI / 2;
+      this.hangarBayGroup.add(strip);
+    }
+
+    // 4 articulated docking clamp pylons + pulsing navigation beacons
+    const pylonAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    for (let i = 0; i < pylonAngles.length; i++) {
+      const a = pylonAngles[i];
+      const pylon = new THREE.Group();
+      pylon.position.set(Math.cos(a) * 2.7, 0, Math.sin(a) * 2.7);
+      pylon.rotation.y = -a + Math.PI / 2;
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.95, 0.42), steelMat);
+      base.position.set(0, 0.45, 0);
+      pylon.add(base);
+
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.24), trimMat);
+      arm.position.set(0, 1.15, -0.22);
+      arm.rotation.x = -0.42;
+      pylon.add(arm);
+
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 8, 8),
+        (i % 2 === 0 ? cyanGlowMat : amberGlowMat).clone()
+      );
+      beacon.position.set(0, 1.56, -0.4);
+      pylon.add(beacon);
+      this.hangarBeacons.push(beacon);
+
+      this.hangarBayGroup.add(pylon);
+    }
+
+    // Rear orbital gantry truss arch (frames the fighter without blocking the camera)
+    const archLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 0.34), steelMat);
+    archLeft.position.set(-2.55, 1.55, -2.55);
+    this.hangarBayGroup.add(archLeft);
+
+    const archRight = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 0.34), steelMat);
+    archRight.position.set(2.55, 1.55, -2.55);
+    this.hangarBayGroup.add(archRight);
+
+    const archBeam = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.28, 0.36), trimMat);
+    archBeam.position.set(0, 3.1, -2.55);
+    this.hangarBayGroup.add(archBeam);
+
+    const archLightBar = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.07, 0.1), cyanGlowMat);
+    archLightBar.position.set(0, 2.93, -2.42);
+    this.hangarBayGroup.add(archLightBar);
+
+    // Sweeping vertical holographic scanner ring
+    this.hangarScanRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.88, 0.022, 8, 36),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+    );
+    this.hangarScanRing.rotation.x = Math.PI / 2;
+    this.hangarScanRing.position.y = 0.7;
+    this.hangarBayGroup.add(this.hangarScanRing);
+
+    // Cool sci-fi pad underglow illuminating the fighter's lower hull
+    const padLight = new THREE.PointLight(0x38bdf8, 1.1, 9, 2.0);
+    padLight.position.set(0, 0.55, 0);
+    this.hangarBayGroup.add(padLight);
   }
 
   public setControlMode(mode: ControlMode): void {
@@ -421,6 +538,7 @@ export class SpaceForceEngine {
   public enterHangar(shipId: ShipId, stageId: number): void {
     this.clearCombatEntities();
     this.mode = 'hangar';
+    this.hangarBayGroup.visible = true;
     this.setHangarPreview(shipId, stageId);
     this.playerModel.group.visible = true;
     this.playerModel.shieldMesh.visible = false;
@@ -432,6 +550,8 @@ export class SpaceForceEngine {
     this.saveRef = save;
     this.stageId = stageId;
     this.difficulty = difficulty;
+    this.hangarBayGroup.visible = false;
+    this.hitStopTimer = 0;
     this.clearCombatEntities();
     this.setHangarPreview(save.selectedShip, stageId);
 
@@ -747,7 +867,11 @@ export class SpaceForceEngine {
     if (this.mode === 'hangar') {
       this.updateHangar(dt);
     } else if (this.mode === 'playing') {
-      this.updateCombat(dt);
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      } else {
+        this.updateCombat(dt);
+      }
     } else if (this.mode === 'debrief') {
       this.env.update(dt, 4.5);
       this.updateParticles(dt);
@@ -787,18 +911,29 @@ export class SpaceForceEngine {
 
   private updateHangar(dt: number): void {
     this.hangarTime += dt;
-    this.env.update(dt, 4.2);
+    this.env.update(dt, 2.8);
 
-    // Position starfighter prominently in the open left-center of the hangar viewport
+    // Position starfighter & 3D Orbital Drydock Hangar Bay prominently in the open left-center viewport
     const desktopOffset = window.innerWidth > 900 ? -1.45 : 0;
+    this.hangarBayGroup.position.set(desktopOffset, -1.05, 0);
+    if (this.hangarScanRing) {
+      const scanT = (Math.sin(this.hangarTime * 1.65) + 1) * 0.5;
+      this.hangarScanRing.position.y = 0.25 + scanT * 1.9;
+      this.hangarScanRing.rotation.z = this.hangarTime * 0.6;
+    }
+    for (let i = 0; i < this.hangarBeacons.length; i++) {
+      const s = 0.78 + Math.sin(this.hangarTime * 5.2 + i * 1.6) * 0.35;
+      this.hangarBeacons[i].scale.setScalar(s);
+    }
+
     this.playerModel.group.position.set(
       desktopOffset,
-      Math.sin(this.hangarTime * 1.8) * 0.22,
+      0.18 + Math.sin(this.hangarTime * 1.8) * 0.16,
       0
     );
-    this.playerModel.group.rotation.y = Math.sin(this.hangarTime * 0.45) * 0.55 + 0.35;
-    this.playerModel.group.rotation.z = Math.sin(this.hangarTime * 1.1) * 0.14;
-    this.playerModel.group.rotation.x = Math.cos(this.hangarTime * 0.9) * 0.05;
+    this.playerModel.group.rotation.y = Math.sin(this.hangarTime * 0.42) * 0.48 + 0.32;
+    this.playerModel.group.rotation.z = Math.sin(this.hangarTime * 1.1) * 0.1;
+    this.playerModel.group.rotation.x = Math.cos(this.hangarTime * 0.9) * 0.04;
 
     // Gentle thruster pulse
     for (const t of this.playerModel.thrusters) {
@@ -806,10 +941,10 @@ export class SpaceForceEngine {
       t.scale.set(1, pulse, 1);
     }
 
-    // Heroic 3/4 orbital camera
-    const targetCamPos = new THREE.Vector3(desktopOffset + 3.4, 3.2, 5.8);
+    // Heroic 3/4 drydock orbital camera
+    const targetCamPos = new THREE.Vector3(desktopOffset + 3.6, 3.05, 6.2);
     this.camera.position.lerp(targetCamPos, Math.min(1, dt * 4));
-    this.camera.lookAt(desktopOffset + 0.3, 0.05, -0.2);
+    this.camera.lookAt(desktopOffset + 0.35, 0.08, -0.25);
     this.updateParticles(dt);
   }
 
@@ -1860,6 +1995,7 @@ export class SpaceForceEngine {
       this.spawnExplosion(wx, wz, 0xf97316, 1.9, true);
       this.audio.playExplosion('medium');
       this.screenShake = Math.max(this.screenShake, 0.55);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.048);
       this.spawnStarBurst(wx, wz, 10);
       this.spawnRandomPickup(wx, wz);
       this.emitWorldCallout('TURRET DESTROYED!', wx, wz, 'gold');
@@ -1874,6 +2010,7 @@ export class SpaceForceEngine {
       b.phase = 2;
       this.spawnShockwave(b.x, b.z, 0xf43f5e, 14);
       this.audio.playBossWarning();
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.06);
       this.emitWorldCallout('BOSS PHASE 2!', b.x, b.z + 1.5, 'red');
     }
 
@@ -1881,6 +2018,7 @@ export class SpaceForceEngine {
       b.hp = 0;
       b.dying = true;
       b.deathTimer = 1.45;
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.075);
       for (const t of b.handle.telegraphLines) t.visible = false;
       for (const bm of b.handle.beamMeshes) bm.visible = false;
       // Clear enemy bullets on boss kill for fair celebration
