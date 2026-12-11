@@ -461,6 +461,8 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.playerTrail = [];
     this.muzzleFlash = 0;
     this.flashAlpha = 0;
+    this.screenShake = 0;
+    this.hitStopTimer = 0;
   }
 
   private bindEvents(): void {
@@ -551,6 +553,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     if (this.mode === 'hangar') {
       this.scrollOffset += dt * 1.25;
       this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
+      this.screenShake = 0;
     } else if (this.mode === 'playing') {
       if (this.hitStopTimer > 0) {
         this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
@@ -561,6 +564,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       this.scrollOffset += dt * 1.2;
       this.updateParticles(dt);
       this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
+      this.screenShake = Math.max(0, this.screenShake - dt * 2.4);
     }
 
     this.renderFrame();

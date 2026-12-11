@@ -768,6 +768,8 @@ export class SpaceForceEngine {
     this.pendingSpawns = [];
     this.flashLight.intensity = 0;
     this.laserLight.intensity = 0;
+    this.screenShake = 0;
+    this.hitStopTimer = 0;
   }
 
   private bindEvents(): void {
@@ -865,6 +867,7 @@ export class SpaceForceEngine {
     this.pollGamepad();
 
     if (this.mode === 'hangar') {
+      this.screenShake = 0;
       this.updateHangar(dt);
     } else if (this.mode === 'playing') {
       if (this.hitStopTimer > 0) {
@@ -873,6 +876,7 @@ export class SpaceForceEngine {
         this.updateCombat(dt);
       }
     } else if (this.mode === 'debrief') {
+      this.screenShake = Math.max(0, this.screenShake - dt * 2.4);
       this.env.update(dt, 4.5);
       this.updateParticles(dt);
     }

@@ -788,8 +788,9 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
     const g = this.bctx;
     g.imageSmoothingEnabled = false;
 
-    const shakeX = state.screenShake > 0 ? Math.round((Math.random() - 0.5) * state.screenShake * 10) : 0;
-    const shakeY = state.screenShake > 0 ? Math.round((Math.random() - 0.5) * state.screenShake * 10) : 0;
+    const allowShake = state.mode !== 'hangar' && state.screenShake > 0;
+    const shakeX = allowShake ? Math.round((Math.random() - 0.5) * state.screenShake * 10) : 0;
+    const shakeY = allowShake ? Math.round((Math.random() - 0.5) * state.screenShake * 10) : 0;
 
     g.save();
     g.translate(shakeX, shakeY);
