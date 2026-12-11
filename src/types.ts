@@ -16,6 +16,34 @@ export type ControlMode = 'follow' | 'drag';
 
 export type VisualStyle = '3d' | 'pixel';
 
+export type StageTheme = 'shipyard' | 'asteroids' | 'dreadnought' | 'solar' | 'cryo' | 'singularity';
+
+export type PilotCardId =
+  | 'starGreed'
+  | 'critPlasma'
+  | 'autoShield'
+  | 'overdriveExt'
+  | 'magnetCore'
+  | 'bossSlayer'
+  | 'salvageRepair'
+  | 'extraCharge';
+
+export interface PilotCardDef {
+  id: PilotCardId;
+  name: string;
+  rarity: 'COMMON' | 'RARE' | 'EPIC';
+  shortBonus: string;
+  description: string;
+  accent: string;
+}
+
+export interface EndlessScoreEntry {
+  score: number;
+  wave: number;
+  shipId: ShipId;
+  date: string;
+}
+
 export interface UpgradeDef {
   key: UpgradeKey;
   name: string;
@@ -61,7 +89,7 @@ export interface StageDef {
   bossName: string;
   bossSubtitle: string;
   requiredMedals: number;
-  theme: 'shipyard' | 'asteroids' | 'dreadnought';
+  theme: StageTheme;
   durationHint: number;
 }
 
@@ -81,6 +109,9 @@ export interface SaveData {
   highScore: number;
   selectedShip: ShipId;
   unlockedShips: ShipId[];
+  unlockedCards: PilotCardId[];
+  endlessBestWave: number;
+  endlessScores: EndlessScoreEntry[];
   upgrades: Record<UpgradeKey, number>;
   stageMedals: Record<number, Record<DifficultyId, StageMedals>>;
   soundEnabled: boolean;
@@ -113,6 +144,9 @@ export interface HudSnapshot {
   stageCode: string;
   stageName: string;
   difficulty: DifficultyId;
+  isEndless?: boolean;
+  endlessWave?: number;
+  comboMult?: number;
 }
 
 export interface MissionResult {
@@ -132,6 +166,9 @@ export interface MissionResult {
   earnedMedals: StageMedals;
   newlyEarned: StageMedals;
   newHighScore: boolean;
+  isEndless?: boolean;
+  endlessWave?: number;
+  unlockedCards?: PilotCardId[];
 }
 
 export const DIFFICULTIES: DifficultyDef[] = [
@@ -311,6 +348,75 @@ export const UPGRADES: UpgradeDef[] = [
   },
 ];
 
+export const ENDLESS_STAGE_ID = 0;
+
+export const PILOT_CARDS: PilotCardDef[] = [
+  {
+    id: 'starGreed',
+    name: 'GOLDEN SALVAGE',
+    rarity: 'COMMON',
+    shortBonus: '+25% STARS',
+    description: 'Boosts all golden stars collected during sorties and mission bonuses by 25%.',
+    accent: '#facc15',
+  },
+  {
+    id: 'magnetCore',
+    name: 'GRAVITON CORE',
+    rarity: 'COMMON',
+    shortBonus: '+35% MAGNET',
+    description: 'Expands star attraction range by 35% with stronger magnetic pull velocity.',
+    accent: '#38bdf8',
+  },
+  {
+    id: 'critPlasma',
+    name: 'OVERCHARGED COILS',
+    rarity: 'RARE',
+    shortBonus: '20% CRIT (2x)',
+    description: 'Main cannon plasma bolts gain a 20% chance to deal 2x critical damage.',
+    accent: '#f97316',
+  },
+  {
+    id: 'overdriveExt',
+    name: 'HYPER CATALYST',
+    rarity: 'RARE',
+    shortBonus: '+45% OVERDRIVE',
+    description: 'Extends Overdrive pickup duration by 45% for sustained rapid-fire bursts.',
+    accent: '#a855f7',
+  },
+  {
+    id: 'salvageRepair',
+    name: 'NANO HULL PATCH',
+    rarity: 'RARE',
+    shortBonus: '+18% HEAL ON RESCUE',
+    description: 'Rescuing a stranded astronaut or destroying a boss repairs 18% of Max Hull.',
+    accent: '#22c55e',
+  },
+  {
+    id: 'bossSlayer',
+    name: 'TITAN BREAKER',
+    rarity: 'EPIC',
+    shortBonus: '+20% BOSS DMG',
+    description: 'Amplifies all weapon and beam damage against Bosses and Boss Sub-Parts by 20%.',
+    accent: '#ef4444',
+  },
+  {
+    id: 'autoShield',
+    name: 'EMERGENCY AEGIS',
+    rarity: 'EPIC',
+    shortBonus: 'AUTO-SHIELD <25% HP',
+    description: 'Automatically engages a free 3.5s Energy Shield once per sortie when Hull falls below 25%.',
+    accent: '#06b6d4',
+  },
+  {
+    id: 'extraCharge',
+    name: 'ORDNANCE RESERVE',
+    rarity: 'EPIC',
+    shortBonus: '+1 ALL ABILITIES',
+    description: 'Deploys every sortie with +1 extra Energy Shield, Orbital Laser, and Mega Bomb charge.',
+    accent: '#fbbf24',
+  },
+];
+
 export const STAGES: StageDef[] = [
   {
     id: 1,
@@ -351,7 +457,60 @@ export const STAGES: StageDef[] = [
     theme: 'dreadnought',
     durationHint: 74,
   },
+  {
+    id: 4,
+    code: 'SECTOR 04',
+    name: 'Solar Flare Refinery',
+    sector: 'Helios Corona',
+    description:
+      'Brave superheated plasma collectors guarded by rail snipers and shielded cruisers to topple the Solaris Forge.',
+    bossName: 'SOLARIS FORGE',
+    bossSubtitle: 'Orbital Plasma Harvester',
+    requiredMedals: 8,
+    theme: 'solar',
+    durationHint: 76,
+  },
+  {
+    id: 5,
+    code: 'SECTOR 05',
+    name: 'Cryo Nebula Graveyard',
+    sector: 'Outer Drift Wreckage',
+    description:
+      'Navigate frozen warship hulks and drone carriers before engaging the frost-armored Borealis Leviathan.',
+    bossName: 'BOREALIS LEVIATHAN',
+    bossSubtitle: 'Cryo-Locked War Carrier',
+    requiredMedals: 12,
+    theme: 'cryo',
+    durationHint: 80,
+  },
+  {
+    id: 6,
+    code: 'SECTOR 06',
+    name: 'Singularity Citadel',
+    sector: 'Event Horizon Gate',
+    description:
+      'Breach the quantum rift defended by elite fleets and dismantle the four-pylon Hyperion Singularity.',
+    bossName: 'HYPERION SINGULARITY',
+    bossSubtitle: 'Quantum Void Overlord',
+    requiredMedals: 16,
+    theme: 'singularity',
+    durationHint: 86,
+  },
 ];
+
+export const ENDLESS_STAGE_DEF: StageDef = {
+  id: ENDLESS_STAGE_ID,
+  code: 'ENDLESS',
+  name: 'Endless Survival',
+  sector: 'Infinite Boss Rush Gauntlet',
+  description:
+    'Survive infinite escalating waves with combo multipliers, supply drops, and a Boss Rush every 3rd wave.',
+  bossName: 'ALL SECTOR BOSSES',
+  bossSubtitle: 'Escalating Boss Rush',
+  requiredMedals: 0,
+  theme: 'singularity',
+  durationHint: 0,
+};
 
 export function getUpgradeCost(def: UpgradeDef, currentLevel: number): number {
   return def.baseCost + currentLevel * def.costStep;
@@ -362,9 +521,14 @@ export function getShipDef(id: ShipId): ShipDef {
 }
 
 export function getStageDef(id: number): StageDef {
+  if (id === ENDLESS_STAGE_ID) return ENDLESS_STAGE_DEF;
   return STAGES.find((s) => s.id === id) ?? STAGES[0];
 }
 
 export function getDifficultyDef(id: DifficultyId): DifficultyDef {
   return DIFFICULTIES.find((d) => d.id === id) ?? DIFFICULTIES[0];
+}
+
+export function getPilotCardDef(id: PilotCardId): PilotCardDef {
+  return PILOT_CARDS.find((c) => c.id === id) ?? PILOT_CARDS[0];
 }

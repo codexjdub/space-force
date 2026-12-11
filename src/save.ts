@@ -1,11 +1,15 @@
 import {
   DIFFICULTIES,
+  ENDLESS_STAGE_ID,
+  PILOT_CARDS,
   SHIPS,
   STAGES,
   UPGRADES,
   getShipDef,
   getUpgradeCost,
   type DifficultyId,
+  type EndlessScoreEntry,
+  type PilotCardId,
   type SaveData,
   type ShipId,
   type StageMedals,
@@ -41,6 +45,9 @@ export function createDefaultSave(): SaveData {
     highScore: 0,
     selectedShip: 'vanguard',
     unlockedShips: ['vanguard'],
+    unlockedCards: [],
+    endlessBestWave: 0,
+    endlessScores: [],
     upgrades: {
       hull: 1,
       mainCannon: 1,
@@ -83,6 +90,28 @@ export function loadSave(): SaveData {
       }
     }
 
+    const unlockedCards = Array.isArray(parsed.unlockedCards)
+      ? Array.from(
+          new Set(
+            parsed.unlockedCards.filter((id): id is PilotCardId =>
+              PILOT_CARDS.some((c) => c.id === id)
+            )
+          )
+        )
+      : [];
+
+    const endlessScores: EndlessScoreEntry[] = Array.isArray(parsed.endlessScores)
+      ? parsed.endlessScores
+          .filter(
+            (e): e is EndlessScoreEntry =>
+              Boolean(e) &&
+              typeof e.score === 'number' &&
+              typeof e.wave === 'number' &&
+              SHIPS.some((s) => s.id === e.shipId)
+          )
+          .slice(0, 5)
+      : [];
+
     return {
       stars: typeof parsed.stars === 'number' && Number.isFinite(parsed.stars) ? Math.max(0, Math.floor(parsed.stars)) : defaults.stars,
       highScore: typeof parsed.highScore === 'number' ? Math.max(0, Math.floor(parsed.highScore)) : 0,
@@ -90,6 +119,12 @@ export function loadSave(): SaveData {
       unlockedShips: Array.isArray(parsed.unlockedShips) && parsed.unlockedShips.length > 0
         ? (parsed.unlockedShips.filter((id): id is ShipId => SHIPS.some((s) => s.id === id)))
         : ['vanguard'],
+      unlockedCards,
+      endlessBestWave:
+        typeof parsed.endlessBestWave === 'number' && Number.isFinite(parsed.endlessBestWave)
+          ? Math.max(0, Math.floor(parsed.endlessBestWave))
+          : 0,
+      endlessScores,
       upgrades: {
         ...defaults.upgrades,
         ...(parsed.upgrades ?? {}),
@@ -145,6 +180,7 @@ export function getStageTotalMedals(save: SaveData, stageId: number): number {
 }
 
 export function isStageUnlocked(save: SaveData, stageId: number): boolean {
+  if (stageId === ENDLESS_STAGE_ID) return true;
   const stage = STAGES.find((s) => s.id === stageId);
   if (!stage) return false;
   return getTotalMedals(save) >= stage.requiredMedals;
@@ -155,11 +191,48 @@ export function isDifficultyUnlocked(
   stageId: number,
   difficulty: DifficultyId
 ): boolean {
+  if (stageId === ENDLESS_STAGE_ID) return difficulty === 'normal';
   if (difficulty === 'normal') return true;
   const record = save.stageMedals[stageId];
   if (!record) return false;
   if (difficulty === 'hard') return countMedals(record.normal) >= 2;
   return countMedals(record.hard) >= 3 || countMedals(record.normal) === 4;
+}
+
+export function hasCard(save: SaveData, cardId: PilotCardId): boolean {
+  return save.unlockedCards.includes(cardId);
+}
+
+export function unlockRandomCard(save: SaveData): PilotCardId | null {
+  const locked = PILOT_CARDS.filter((c) => !save.unlockedCards.includes(c.id));
+  if (locked.length === 0) return null;
+  const pick = locked[Math.floor(Math.random() * locked.length)];
+  save.unlockedCards.push(pick.id);
+  persistSave(save);
+  return pick.id;
+}
+
+export function recordEndlessRun(
+  save: SaveData,
+  score: number,
+  wave: number,
+  shipId: ShipId
+): boolean {
+  const prevBest = save.endlessScores[0]?.score ?? 0;
+  if (wave > save.endlessBestWave) {
+    save.endlessBestWave = wave;
+  }
+  const entry: EndlessScoreEntry = {
+    score: Math.floor(score),
+    wave,
+    shipId,
+    date: new Date().toISOString().slice(0, 10),
+  };
+  save.endlessScores = [...save.endlessScores, entry]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  persistSave(save);
+  return entry.score > prevBest;
 }
 
 export function buyUpgrade(save: SaveData, key: UpgradeKey): boolean {
@@ -234,6 +307,13 @@ export interface ComputedPlayerStats {
   laserCharges: number;
   bombDamage: number;
   bombCharges: number;
+  // Pilot Card passive multipliers & perks
+  starValueMult: number;
+  critChance: number;
+  bossDamageMult: number;
+  overdriveDurationMult: number;
+  hasAutoShield: boolean;
+  hasSalvageRepair: boolean;
 }
 
 export function computePlayerStats(save: SaveData): ComputedPlayerStats {
@@ -243,6 +323,9 @@ export function computePlayerStats(save: SaveData): ComputedPlayerStats {
   const mainBarrels = u.mainCannon >= 5 ? 4 : u.mainCannon >= 3 ? 3 : 2;
   const mainDamage = (10 + (u.mainCannon - 1) * 4) * ship.damageMult;
   const mainFireInterval = Math.max(0.085, (0.175 - (u.mainCannon - 1) * 0.011) / ship.fireRateMult);
+
+  const extra = hasCard(save, 'extraCharge') ? 1 : 0;
+  const magnetCardMult = hasCard(save, 'magnetCore') ? 1.35 : 1.0;
 
   return {
     maxHp,
@@ -256,13 +339,19 @@ export function computePlayerStats(save: SaveData): ComputedPlayerStats {
     missileDamage: (26 + u.missiles * 10) * ship.damageMult,
     missileInterval: Math.max(0.75, 1.85 - u.missiles * 0.2),
     missileCount: u.missiles >= 4 ? 2 : 1,
-    magnetRadius: (3.2 + (u.magnet - 1) * 1.15) * ship.magnetMult,
+    magnetRadius: (3.2 + (u.magnet - 1) * 1.15) * ship.magnetMult * magnetCardMult,
     shieldDuration: 4.5 + (u.shield - 1) * 1.1,
-    shieldCharges: 1 + Math.floor(u.shield / 2),
+    shieldCharges: 1 + Math.floor(u.shield / 2) + extra,
     laserDuration: 2.8 + (u.laser - 1) * 0.6,
     laserDps: (95 + (u.laser - 1) * 42) * ship.damageMult,
-    laserCharges: 1 + Math.floor(u.laser / 2),
+    laserCharges: 1 + Math.floor(u.laser / 2) + extra,
     bombDamage: (140 + (u.megaBomb - 1) * 65) * ship.damageMult,
-    bombCharges: 1 + Math.floor(u.megaBomb / 2),
+    bombCharges: 1 + Math.floor(u.megaBomb / 2) + extra,
+    starValueMult: hasCard(save, 'starGreed') ? 1.25 : 1.0,
+    critChance: hasCard(save, 'critPlasma') ? 0.2 : 0,
+    bossDamageMult: hasCard(save, 'bossSlayer') ? 1.2 : 1.0,
+    overdriveDurationMult: hasCard(save, 'overdriveExt') ? 1.45 : 1.0,
+    hasAutoShield: hasCard(save, 'autoShield'),
+    hasSalvageRepair: hasCard(save, 'salvageRepair'),
   };
 }

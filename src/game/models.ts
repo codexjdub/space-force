@@ -306,16 +306,18 @@ export function createPlayerShipModel(shipId: ShipId): PlayerModelHandle {
   return { group, thrusters, shieldMesh, laserBeamGroup, muzzlePoints };
 }
 
-export type EnemyKind = 'scout' | 'interceptor' | 'turret' | 'frigate' | 'mine';
+export type EnemyKind = 'scout' | 'interceptor' | 'turret' | 'frigate' | 'mine' | 'sniper' | 'shielded' | 'carrier';
 
 export function createEnemyModel(kind: EnemyKind): { group: THREE.Group; turretHead?: THREE.Object3D; spinPart?: THREE.Object3D } {
   const group = new THREE.Group();
   const armorSteel = makeMetallic(0x94a3b8, 0.36, 0.48, 0x1e293b, 0.22);
   const crimsonMat = makeMetallic(0xef4444, 0.32, 0.38, 0x991b1b, 0.34);
   const bronzeMat = makeMetallic(0xd97706, 0.34, 0.44, 0x78350f, 0.28);
+  const violetMat = makeMetallic(0x7c3aed, 0.32, 0.42, 0x4c1d95, 0.32);
   const orangeGlow = makeGlow(0xfb923c, 2.1);
   const redGlow = makeGlow(0xf43f5e, 2.2);
   const cyanTrim = makeGlow(0xfde047, 1.8);
+  const shieldGlow = makeGlow(0x38bdf8, 1.8, 0.55);
 
   if (kind === 'scout') {
     const body = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.32, 5), crimsonMat);
@@ -438,6 +440,72 @@ export function createEnemyModel(kind: EnemyKind): { group: THREE.Group; turretH
       group.add(tip);
     }
     return { group };
+  }
+
+  if (kind === 'sniper') {
+    // Long-barrel Rail Sniper with bright magenta-crimson spine
+    const railBody = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.28, 2.2), armorSteel);
+    group.add(railBody);
+
+    const railSpine = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 2.5), redGlow);
+    railSpine.position.set(0, 0.18, 0.35);
+    group.add(railSpine);
+
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 0.55), violetMat);
+      fin.position.set(side * 0.62, 0, -0.35);
+      fin.rotation.y = side * -0.45;
+      group.add(fin);
+    }
+
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), cyanTrim);
+    muzzle.position.set(0, 0.16, 1.52);
+    group.add(muzzle);
+    return { group };
+  }
+
+  if (kind === 'shielded') {
+    // Heavy Aegis Cruiser wrapped in a shimmering cyan energy barrier ring
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.25, 0.65, 6), bronzeMat);
+    group.add(hull);
+
+    const topPlate = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 1.85), armorSteel);
+    topPlate.position.y = 0.25;
+    group.add(topPlate);
+
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), orangeGlow);
+    core.position.set(0, 0.55, 0.15);
+    group.add(core);
+
+    const spinPart = new THREE.Group();
+    const shieldRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.11, 8, 20), shieldGlow);
+    shieldRing.rotation.x = Math.PI / 2;
+    spinPart.add(shieldRing);
+    group.add(spinPart);
+    return { group, spinPart };
+  }
+
+  if (kind === 'carrier') {
+    // Wide twin-bay Drone Carrier
+    const mainHull = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.62, 2.2), armorSteel);
+    group.add(mainHull);
+
+    for (const side of [-1, 1]) {
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.42, 2.45), violetMat);
+      bay.position.set(side * 1.15, 0.1, 0.1);
+      group.add(bay);
+
+      const bayMouth = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.22, 0.24), cyanTrim);
+      bayMouth.position.set(side * 1.15, 0.08, 1.32);
+      group.add(bayMouth);
+    }
+
+    const spinPart = new THREE.Group();
+    spinPart.position.set(0, 0.55, -0.2);
+    const radar = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 0.24), orangeGlow);
+    spinPart.add(radar);
+    group.add(spinPart);
+    return { group, spinPart };
   }
 
   // Pulse Mine
@@ -594,7 +662,7 @@ export function createBossModel(stageId: number): BossModelHandle {
     }
 
     createBeamPair(0, 1.8);
-  } else {
+  } else if (stageId === 3) {
     // BOSS 3: OMEGA DREADNOUGHT
     const centralFortress = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.15, 3.6), darkSteel);
     group.add(centralFortress);
@@ -643,6 +711,125 @@ export function createBossModel(stageId: number): BossModelHandle {
     // Twin parallel beams!
     createBeamPair(-1.6, 1.9);
     createBeamPair(1.6, 1.9);
+  } else if (stageId === 4) {
+    // BOSS 4: SOLARIS FORGE (Orbital Plasma Harvester)
+    const solarGlow = makeGlow(0xf97316, 2.6);
+    const sunCore = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25, 1), solarGlow);
+    sunCore.position.set(0, 0.55, 0.2);
+    group.add(sunCore);
+    spinParts.push(sunCore);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.2, 8, 24), amberArmor);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, 0.45, 0.2);
+    group.add(ring);
+    spinParts.push(ring);
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.65, 2.2), darkSteel);
+    chassis.position.set(0, 0, -0.4);
+    group.add(chassis);
+
+    for (const side of [-1, 1]) {
+      const collector = new THREE.Group();
+      const offset = new THREE.Vector3(side * 4.0, 0.15, 0.4);
+      collector.position.copy(offset);
+
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.65, 2.9), amberArmor);
+      collector.add(panel);
+      const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.2, 8), solarGlow);
+      emitter.rotation.x = Math.PI / 2;
+      emitter.position.set(0, 0.1, 1.5);
+      collector.add(emitter);
+
+      group.add(collector);
+      subParts.push({ id: side < 0 ? 'left-collector' : 'right-collector', mesh: collector, localOffset: offset });
+    }
+
+    createBeamPair(-1.9, 1.8);
+    createBeamPair(1.9, 1.8);
+  } else if (stageId === 5) {
+    // BOSS 5: BOREALIS LEVIATHAN (Cryo-Locked War Carrier)
+    const iceMat = makeMetallic(0x38bdf8, 0.22, 0.55, 0x0369a1, 0.4);
+    const cryoGlow = makeGlow(0x67e8f9, 2.4);
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.0, 3.8), steelMat);
+    group.add(hull);
+
+    const frostSpine = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.6, 6), iceMat);
+    frostSpine.rotation.x = Math.PI / 2;
+    frostSpine.position.set(0, 0.65, 0.4);
+    group.add(frostSpine);
+
+    const cryoCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), cryoGlow);
+    cryoCore.position.set(0, 0.9, 0.1);
+    group.add(cryoCore);
+    spinParts.push(cryoCore);
+
+    const wingBeam = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.45, 1.9), iceMat);
+    wingBeam.position.set(0, 0, 0.1);
+    group.add(wingBeam);
+
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Group();
+      const offset = new THREE.Vector3(side * 4.1, 0.2, 0.5);
+      pod.position.copy(offset);
+
+      const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, 1.0, 6), iceMat);
+      pod.add(shell);
+      const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.3, 6), cryoGlow);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(0, 0.05, 1.35);
+      pod.add(nozzle);
+
+      group.add(pod);
+      subParts.push({ id: side < 0 ? 'left-cryo' : 'right-cryo', mesh: pod, localOffset: offset });
+    }
+
+    createBeamPair(0, 2.1);
+  } else {
+    // BOSS 6: HYPERION SINGULARITY (Quantum Void Overlord — 4 Orbital Pylons!)
+    const voidMat = makeMetallic(0x6d28d9, 0.24, 0.6, 0x3b0764, 0.45);
+    const quantumGlow = makeGlow(0xc084fc, 2.6);
+    const goldTrim = makeGlow(0xfacc15, 2.0);
+
+    const core = new THREE.Mesh(new THREE.SphereGeometry(1.15, 14, 14), quantumGlow);
+    core.position.set(0, 0.7, 0.2);
+    group.add(core);
+    spinParts.push(core);
+
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.18, 8, 28), goldTrim);
+    outerRing.rotation.x = Math.PI / 2;
+    outerRing.position.set(0, 0.6, 0.2);
+    group.add(outerRing);
+    spinParts.push(outerRing);
+
+    const baseHull = new THREE.Mesh(new THREE.OctahedronGeometry(2.4, 0), voidMat);
+    baseHull.scale.set(1.45, 0.45, 1.15);
+    group.add(baseHull);
+
+    const pylonDefs: Array<[string, number, number]> = [
+      ['pylon-fl', -3.8, 1.1],
+      ['pylon-fr', 3.8, 1.1],
+      ['pylon-rl', -4.6, -0.9],
+      ['pylon-rr', 4.6, -0.9],
+    ];
+    for (const [id, px, pz] of pylonDefs) {
+      const pylon = new THREE.Group();
+      const offset = new THREE.Vector3(px, 0.25, pz);
+      pylon.position.copy(offset);
+
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 1.1, 6), voidMat);
+      pylon.add(body);
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), goldTrim);
+      crystal.position.y = 0.72;
+      pylon.add(crystal);
+
+      group.add(pylon);
+      subParts.push({ id, mesh: pylon, localOffset: offset });
+    }
+
+    createBeamPair(-1.85, 1.9);
+    createBeamPair(1.85, 1.9);
   }
 
   return { group, spinParts, subParts, telegraphLines, beamMeshes };
@@ -753,7 +940,7 @@ export function createAstronautModel(): AstronautModelHandle {
   return { group, ringMesh, progressRing, beamMesh, figure };
 }
 
-export type PickupKind = 'overdrive' | 'repair' | 'shield' | 'laser' | 'bomb';
+export type PickupKind = 'overdrive' | 'repair' | 'shield' | 'laser' | 'bomb' | 'card';
 
 export function createPickupMesh(kind: PickupKind): THREE.Group {
   const group = new THREE.Group();
@@ -763,8 +950,30 @@ export function createPickupMesh(kind: PickupKind): THREE.Group {
     shield: 0x0ea5e9,
     laser: 0xf43f5e,
     bomb: 0xf59e0b,
+    card: 0xc084fc,
   };
   const color = colorMap[kind];
+
+  if (kind === 'card') {
+    const cardSlab = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 1.02), makeGlow(0xa855f7, 2.0));
+    cardSlab.rotation.x = -0.35;
+    group.add(cardSlab);
+
+    const goldBorder = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 0.08, 1.1),
+      makeGlow(0xfacc15, 2.2)
+    );
+    goldBorder.rotation.x = -0.35;
+    group.add(goldBorder);
+
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.88, 0.07, 8, 22),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 })
+    );
+    halo.rotation.x = Math.PI / 2;
+    group.add(halo);
+    return group;
+  }
 
   const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), makeGlow(color, 1.9));
   group.add(core);

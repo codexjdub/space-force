@@ -5,17 +5,29 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  ENDLESS_STAGE_ID,
+  PILOT_CARDS,
   getDifficultyDef,
+  getPilotCardDef,
   getStageDef,
   type ControlMode,
   type DifficultyId,
   type HudSnapshot,
   type MissionResult,
+  type PilotCardId,
   type SaveData,
   type ShipId,
   type StageMedals,
+  type StageTheme,
 } from '../types';
-import { computePlayerStats, countMedals, persistSave, type ComputedPlayerStats } from '../save';
+import {
+  computePlayerStats,
+  countMedals,
+  persistSave,
+  recordEndlessRun,
+  unlockRandomCard,
+  type ComputedPlayerStats,
+} from '../save';
 import { SoundEngine } from '../audio';
 import { SpaceEnvironment } from './environment';
 import {
@@ -31,7 +43,7 @@ import {
   type PickupKind,
   type PlayerModelHandle,
 } from './models';
-import { buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
+import { buildEndlessWave, buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
 import { GamepadManager, type GamepadFrameState } from './gamepad';
 
 const ARENA_X = 8.4;
@@ -244,6 +256,14 @@ export class SpaceForceEngine {
   private pendingSpawns: PendingSpawn[] = [];
   private bossWarningShown = false;
   private missionEnding = false;
+  private isEndless = false;
+  private endlessWave = 1;
+  private endlessBossStageId = 1;
+  private endlessWaveTimer = 0;
+  private comboCount = 0;
+  private comboTimer = 0;
+  private autoShieldUsed = false;
+  private missionUnlockedCards: PilotCardId[] = [];
   private screenShake = 0;
 
   // Active entities
@@ -444,43 +464,27 @@ export class SpaceForceEngine {
     this.astronautsRescued = 0;
     this.bossWarningShown = false;
     this.missionEnding = false;
+    this.isEndless = stageId === ENDLESS_STAGE_ID;
+    this.endlessWave = 1;
+    this.endlessBossStageId = 1;
+    this.endlessWaveTimer = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.autoShieldUsed = false;
+    this.missionUnlockedCards = [];
     this.screenShake = 0;
     this.squadRemaining.clear();
-
-    // Build wave timeline
-    const script = buildStageScript(stageId);
-    this.bossSpawnTime = script.bossSpawnTime;
     this.pendingSpawns = [];
 
-    for (const ev of script.events) {
-      if (ev.type === 'squad') {
-        const count = ev.count ?? 4;
-        const spacing = ev.spacing ?? 0.45;
-        const squadId = this.nextSquadId++;
-        this.squadRemaining.set(squadId, count);
-        for (let i = 0; i < count; i++) {
-          const spread = ev.spreadX ?? 0;
-          const offsetX = count > 1 && spread > 0 ? (i - (count - 1) / 2) * spread : 0;
-          this.pendingSpawns.push({
-            time: ev.time + i * spacing,
-            event: ev,
-            squadId,
-            offsetX,
-          });
-        }
-      } else {
-        if (ev.type === 'astronaut') {
-          this.astronautsTotal++;
-        }
-        this.pendingSpawns.push({
-          time: ev.time,
-          event: ev,
-          squadId: null,
-          offsetX: 0,
-        });
-      }
+    if (this.isEndless) {
+      this.env.setTheme('shipyard');
+      this.bossSpawnTime = 999999;
+      this.startEndlessWave(1);
+    } else {
+      const script = buildStageScript(stageId);
+      this.bossSpawnTime = script.bossSpawnTime;
+      this.enqueueWaveEvents(script.events, 0);
     }
-    this.pendingSpawns.sort((a, b) => a.time - b.time);
 
     this.playerModel.group.visible = true;
     this.playerModel.group.position.set(this.playerX, 0, this.playerZ);
@@ -491,6 +495,62 @@ export class SpaceForceEngine {
     this.audio.unlock();
     this.audio.setMusicMode('combat');
     this.emitHud();
+  }
+
+  private getComboMult(): number {
+    return Math.min(5.0, 1 + Math.floor(this.comboCount / 4) * 0.5);
+  }
+
+  private startEndlessWave(waveNum: number): void {
+    this.endlessWave = waveNum;
+    const themes: StageTheme[] = ['shipyard', 'asteroids', 'dreadnought', 'solar', 'cryo', 'singularity'];
+    const targetTheme = themes[Math.floor((waveNum - 1) / 3) % themes.length];
+    if (this.env.getTheme() !== targetTheme) {
+      this.env.setTheme(targetTheme);
+    }
+    const wave = buildEndlessWave(waveNum);
+    this.endlessBossStageId = wave.bossStageId;
+    this.bossWarningShown = !wave.hasBoss;
+    this.bossSpawnTime = wave.hasBoss ? this.missionTime + 18.2 : 999999;
+    this.enqueueWaveEvents(wave.events, this.missionTime);
+    this.emitWorldCallout(
+      wave.hasBoss ? `WAVE ${waveNum} · BOSS RUSH!` : `WAVE ${waveNum}`,
+      0,
+      -2.2,
+      wave.hasBoss ? 'red' : 'cyan'
+    );
+  }
+
+  private enqueueWaveEvents(events: WaveSpawnEvent[], timeOffset: number): void {
+    for (const ev of events) {
+      if (ev.type === 'squad') {
+        const count = ev.count ?? 4;
+        const spacing = ev.spacing ?? 0.45;
+        const squadId = this.nextSquadId++;
+        this.squadRemaining.set(squadId, count);
+        for (let i = 0; i < count; i++) {
+          const spread = ev.spreadX ?? 0;
+          const offsetX = count > 1 && spread > 0 ? (i - (count - 1) / 2) * spread : 0;
+          this.pendingSpawns.push({
+            time: timeOffset + ev.time + i * spacing,
+            event: ev,
+            squadId,
+            offsetX,
+          });
+        }
+      } else {
+        if (ev.type === 'astronaut') {
+          this.astronautsTotal++;
+        }
+        this.pendingSpawns.push({
+          time: timeOffset + ev.time,
+          event: ev,
+          squadId: null,
+          offsetX: 0,
+        });
+      }
+    }
+    this.pendingSpawns.sort((a, b) => a.time - b.time);
   }
 
   public setPaused(paused: boolean): void {
@@ -757,6 +817,13 @@ export class SpaceForceEngine {
     this.missionTime += dt;
     this.env.update(dt, this.boss ? 6.5 : 10.5);
 
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+      }
+    }
+
     this.updatePlayer(dt);
     this.processSpawnQueue();
     this.updateWeapons(dt);
@@ -767,6 +834,32 @@ export class SpaceForceEngine {
     this.updateAstronauts(dt);
     this.updatePickups(dt);
     this.updateParticles(dt);
+
+    // Endless Survival wave advancement when all threats cleared
+    if (
+      this.isEndless &&
+      !this.missionEnding &&
+      this.pendingSpawns.length === 0 &&
+      this.enemies.length === 0 &&
+      !this.boss
+    ) {
+      this.endlessWaveTimer += dt;
+      if (this.endlessWaveTimer >= 1.45) {
+        this.endlessWaveTimer = 0;
+        const waveBonus = Math.round((10 + this.endlessWave * 4) * this.stats.starValueMult);
+        this.starsCollected += waveBonus;
+        this.score += Math.round(600 * this.endlessWave * this.getComboMult());
+        this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.1));
+        this.emitWorldCallout(`WAVE ${this.endlessWave} CLEAR! +${waveBonus}★`, 0, 1.5, 'gold');
+        if (this.endlessWave % 2 === 0) {
+          this.spawnRandomPickup(0, -6.0);
+        }
+        this.audio.setMusicMode('combat');
+        this.startEndlessWave(this.endlessWave + 1);
+      }
+    } else {
+      this.endlessWaveTimer = 0;
+    }
 
     // Dynamic lights decay
     if (this.flashLight.intensity > 0.05) {
@@ -940,8 +1033,9 @@ export class SpaceForceEngine {
   }
 
   private fireMainCannon(): void {
-    const dmg = this.stats.mainDamage * (this.overdriveTimer > 0 ? 1.2 : 1.0);
-    const mat = this.overdriveTimer > 0 ? this.overdriveBoltMat : this.playerBoltMat;
+    const isCrit = this.stats.critChance > 0 && Math.random() < this.stats.critChance;
+    const dmg = this.stats.mainDamage * (this.overdriveTimer > 0 ? 1.2 : 1.0) * (isCrit ? 2.0 : 1.0);
+    const mat = this.overdriveTimer > 0 || isCrit ? this.overdriveBoltMat : this.playerBoltMat;
     const barrels = this.stats.mainBarrels;
     const offsets =
       barrels === 4
@@ -1049,9 +1143,13 @@ export class SpaceForceEngine {
     // Show boss warning 2.4s ahead of boss arrival
     if (!this.bossWarningShown && this.missionTime >= this.bossSpawnTime - 2.4) {
       this.bossWarningShown = true;
-      const stageDef = getStageDef(this.stageId);
+      const bossStageId = this.isEndless ? this.endlessBossStageId : this.stageId;
+      const stageDef = getStageDef(bossStageId);
       this.audio.playBossWarning();
-      this.callbacks.onBossWarning(stageDef.bossName, stageDef.bossSubtitle);
+      this.callbacks.onBossWarning(
+        stageDef.bossName,
+        this.isEndless ? `WAVE ${this.endlessWave} BOSS RUSH` : stageDef.bossSubtitle
+      );
     }
 
     while (this.pendingSpawns.length > 0 && this.pendingSpawns[0].time <= this.missionTime) {
@@ -1091,6 +1189,9 @@ export class SpaceForceEngine {
       turret: 70,
       frigate: 185,
       mine: 38,
+      sniper: 76,
+      shielded: 235,
+      carrier: 290,
     };
     const radiusMap: Record<EnemyKind, number> = {
       scout: 0.78,
@@ -1098,6 +1199,9 @@ export class SpaceForceEngine {
       turret: 1.05,
       frigate: 1.55,
       mine: 0.82,
+      sniper: 0.95,
+      shielded: 1.65,
+      carrier: 1.85,
     };
     const scoreMap: Record<EnemyKind, number> = {
       scout: 120,
@@ -1105,6 +1209,9 @@ export class SpaceForceEngine {
       turret: 320,
       frigate: 750,
       mine: 200,
+      sniper: 420,
+      shielded: 920,
+      carrier: 1150,
     };
     const starsMap: Record<EnemyKind, number> = {
       scout: 2,
@@ -1112,16 +1219,19 @@ export class SpaceForceEngine {
       turret: 5,
       frigate: 11,
       mine: 3,
+      sniper: 6,
+      shielded: 14,
+      carrier: 16,
     };
 
     const maxHp = Math.round(baseHp[kind] * hpMult * diff.enemyHpMult);
     const spawnZ = -15.5;
     model.group.position.set(startX, 0, spawnZ);
 
-    // Floating 3D HP bar for heavy enemies (frigates & turrets)
+    // Floating 3D HP bar for heavy enemies
     let hpBarGroup: THREE.Group | undefined;
     let hpBarFill: THREE.Mesh | undefined;
-    if (kind === 'frigate' || kind === 'turret') {
+    if (kind === 'frigate' || kind === 'turret' || kind === 'shielded' || kind === 'carrier') {
       hpBarGroup = new THREE.Group();
       const bg = new THREE.Mesh(
         new THREE.PlaneGeometry(1.8, 0.16),
@@ -1129,7 +1239,7 @@ export class SpaceForceEngine {
       );
       hpBarFill = new THREE.Mesh(
         new THREE.PlaneGeometry(1.74, 0.11),
-        new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: kind === 'shielded' ? 0x38bdf8 : 0xf97316, side: THREE.DoubleSide })
       );
       hpBarFill.position.z = 0.01;
       hpBarGroup.add(bg, hpBarFill);
@@ -1163,7 +1273,7 @@ export class SpaceForceEngine {
       starCount: starsMap[kind],
       squadId,
       hitFlash: 0,
-      hoverTargetZ: -5.2 - Math.random() * 2.2,
+      hoverTargetZ: kind === 'sniper' ? -7.2 - Math.random() * 1.4 : -5.2 - Math.random() * 2.2,
     });
   }
 
@@ -1182,11 +1292,22 @@ export class SpaceForceEngine {
   }
 
   private spawnBoss(): void {
-    const stageDef = getStageDef(this.stageId);
+    const bossStageId = this.isEndless ? this.endlessBossStageId : this.stageId;
+    const stageDef = getStageDef(bossStageId);
     const diff = getDifficultyDef(this.difficulty);
-    const handle = createBossModel(this.stageId);
-    const baseHp = this.stageId === 1 ? 1200 : this.stageId === 2 ? 1850 : 2650;
-    const maxHp = Math.round(baseHp * diff.enemyHpMult);
+    const handle = createBossModel(bossStageId);
+    const hpTable: Record<number, number> = {
+      1: 1200,
+      2: 1850,
+      3: 2650,
+      4: 3200,
+      5: 3850,
+      6: 4600,
+    };
+    const endlessScale = this.isEndless ? 0.85 + Math.floor((this.endlessWave - 1) / 3) * 0.42 : 1.0;
+    const baseHp = hpTable[bossStageId] ?? 2650;
+    const maxHp = Math.round(baseHp * diff.enemyHpMult * endlessScale);
+    const subRatio = bossStageId === 6 ? 0.16 : 0.24;
 
     handle.group.position.set(0, 0.1, -19.5);
     this.worldGroup.add(handle.group);
@@ -1195,17 +1316,17 @@ export class SpaceForceEngine {
       id: sp.id,
       mesh: sp.mesh,
       localOffset: sp.localOffset.clone(),
-      hp: Math.round(maxHp * 0.24),
-      maxHp: Math.round(maxHp * 0.24),
+      hp: Math.round(maxHp * subRatio),
+      maxHp: Math.round(maxHp * subRatio),
       alive: true,
       fireTimer: 1.4,
     }));
 
     this.enemiesSpawned++;
     this.boss = {
-      stageId: this.stageId,
+      stageId: bossStageId,
       name: stageDef.bossName,
-      subtitle: stageDef.bossSubtitle,
+      subtitle: this.isEndless ? `WAVE ${this.endlessWave} BOSS RUSH` : stageDef.bossSubtitle,
       handle,
       x: 0,
       z: -19.5,
@@ -1451,6 +1572,22 @@ export class SpaceForceEngine {
         const a = baseAngle + delta;
         this.spawnEnemyBullet(e.x, e.z + 1.2, Math.sin(a) * 8.8, Math.cos(a) * 8.8, delta === 0);
       }
+    } else if (e.kind === 'sniper') {
+      e.fireCooldown = 1.95;
+      this.spawnEnemyBullet(e.x, e.z + 1.0, (dx / dist) * 14.2, (dz / dist) * 14.2, true);
+    } else if (e.kind === 'shielded') {
+      e.fireCooldown = 1.7;
+      const baseAngle = Math.atan2(dx, dz);
+      for (const delta of [-0.26, 0, 0.26]) {
+        const a = baseAngle + delta;
+        this.spawnEnemyBullet(e.x, e.z + 1.0, Math.sin(a) * 9.2, Math.cos(a) * 9.2, true);
+      }
+    } else if (e.kind === 'carrier') {
+      e.fireCooldown = 2.05;
+      for (const side of [-1.05, 1.05]) {
+        this.spawnEnemyBullet(e.x + side, e.z + 1.1, side * 1.4, 8.8, false);
+        this.spawnEnemyBullet(e.x + side, e.z + 1.1, 0, 9.8, true);
+      }
     } else if (e.kind === 'mine') {
       e.fireCooldown = 2.0;
       const count = 6;
@@ -1459,6 +1596,18 @@ export class SpaceForceEngine {
         this.spawnEnemyBullet(e.x, e.z, Math.sin(a) * 7.2, Math.cos(a) * 7.2);
       }
     }
+  }
+
+  private maybeDropCard(x: number, z: number, chance: number): boolean {
+    if (this.saveRef.unlockedCards.length >= PILOT_CARDS.length) return false;
+    if (Math.random() < chance) {
+      const mesh = createPickupMesh('card');
+      mesh.position.set(x, 0.22, z);
+      this.worldGroup.add(mesh);
+      this.pickups.push({ kind: 'card', mesh, x, z, age: 0 });
+      return true;
+    }
+    return false;
   }
 
   private damageEnemy(e: EnemyEntity, dmg: number): void {
@@ -1480,10 +1629,14 @@ export class SpaceForceEngine {
       }
       this.worldGroup.remove(e.mesh);
       this.enemiesKilled++;
-      const diff = getDifficultyDef(this.difficulty);
-      this.score += Math.round(e.scoreValue * diff.scoreMult);
+      this.comboCount++;
+      this.comboTimer = 3.5;
 
-      const big = e.kind === 'frigate' || e.kind === 'turret';
+      const diff = getDifficultyDef(this.difficulty);
+      const comboMult = this.isEndless ? this.getComboMult() : 1.0;
+      this.score += Math.round(e.scoreValue * diff.scoreMult * comboMult);
+
+      const big = e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier';
       this.spawnExplosion(e.x, e.z, big ? 0xf97316 : 0xfbbf24, big ? 1.55 : 1.0, true);
       this.audio.playExplosion(big ? 'medium' : 'small');
       if (big) this.screenShake = Math.max(this.screenShake, 0.32);
@@ -1491,20 +1644,37 @@ export class SpaceForceEngine {
       // Burst into spinning 3D golden stars!
       this.spawnStarBurst(e.x, e.z, e.starCount);
 
+      if (e.kind === 'carrier') {
+        for (const side of [-1.2, 1.2]) {
+          this.spawnEnemy('scout', Math.max(-7.5, Math.min(7.5, e.x + side)), 'sine', 6.4, 0.85, null);
+          const spawned = this.enemies[this.enemies.length - 1];
+          if (spawned) {
+            spawned.z = e.z;
+            spawned.mesh.position.z = e.z;
+          }
+        }
+      }
+
       // Check full squadron wipe bonus
       if (e.squadId !== null) {
         const rem = (this.squadRemaining.get(e.squadId) ?? 1) - 1;
         this.squadRemaining.set(e.squadId, rem);
         if (rem === 0) {
-          this.score += Math.round(500 * diff.scoreMult);
+          this.score += Math.round(500 * diff.scoreMult * comboMult);
           this.spawnStarBurst(e.x, e.z, 6);
           this.emitWorldCallout('SQUAD WIPED! +500', e.x, e.z, 'gold');
           if (Math.random() < 0.65) {
             this.spawnRandomPickup(e.x, e.z);
           }
         }
+      } else if (e.kind === 'shielded' || e.kind === 'carrier') {
+        if (!this.maybeDropCard(e.x, e.z, 0.2)) {
+          this.spawnRandomPickup(e.x, e.z);
+        }
       } else if (e.kind === 'frigate') {
-        this.spawnRandomPickup(e.x, e.z);
+        if (!this.maybeDropCard(e.x, e.z, 0.1)) {
+          this.spawnRandomPickup(e.x, e.z);
+        }
       }
     }
   }
@@ -1536,11 +1706,35 @@ export class SpaceForceEngine {
         this.spawnShockwave(b.x, b.z, 0xf97316, 18);
         this.audio.playExplosion('boss');
         this.spawnStarBurst(b.x, b.z, 28);
+        const bx = b.x;
+        const bz = b.z;
+        const defeatedStageId = b.stageId;
         this.worldGroup.remove(b.handle.group);
         this.boss = null;
         this.enemiesKilled++;
-        this.score += Math.round(3500 * this.stageId * getDifficultyDef(this.difficulty).scoreMult);
-        this.finishMission(true);
+        this.score += Math.round(
+          3500 * defeatedStageId * getDifficultyDef(this.difficulty).scoreMult * (this.isEndless ? this.getComboMult() : 1)
+        );
+
+        if (this.stats.hasSalvageRepair) {
+          this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.18));
+        }
+
+        if (this.isEndless) {
+          if (!this.maybeDropCard(bx, bz, 1.0)) {
+            this.spawnRandomPickup(bx, bz);
+          }
+          this.audio.setMusicMode('combat');
+          this.emitHud();
+        } else {
+          const unlocked = unlockRandomCard(this.saveRef);
+          if (unlocked) {
+            this.missionUnlockedCards.push(unlocked);
+            const cardDef = getPilotCardDef(unlocked);
+            this.emitWorldCallout(`CARD FOUND: ${cardDef.name}!`, bx, bz, 'gold');
+          }
+          this.finishMission(true);
+        }
       }
       return;
     }
@@ -1569,7 +1763,7 @@ export class SpaceForceEngine {
       if (!sp.alive) continue;
       sp.fireTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.3 : 1);
       if (sp.fireTimer <= 0) {
-        sp.fireTimer = b.stageId === 3 ? 1.5 : 1.95;
+        sp.fireTimer = b.stageId >= 3 ? 1.45 : 1.95;
         const wx = b.x + sp.localOffset.x;
         const wz = b.z + sp.localOffset.z + 1.2;
         const dx = this.playerX - wx;
@@ -1585,17 +1779,21 @@ export class SpaceForceEngine {
     // Central core bullet pattern
     b.volleyTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.35 : 1);
     if (b.volleyTimer <= 0) {
-      b.volleyTimer = b.stageId === 2 ? 0.55 : 1.35;
-      if (b.stageId === 2) {
-        // Kronos spiral pattern
-        b.spiralAngle += 0.42;
-        const arms = b.phase === 2 ? 6 : 4;
+      b.volleyTimer = b.stageId === 2 || b.stageId === 6 ? 0.52 : b.stageId === 4 ? 0.95 : 1.3;
+      if (b.stageId === 2 || b.stageId === 6) {
+        b.spiralAngle += b.stageId === 6 ? 0.52 : 0.42;
+        const arms = b.phase === 2 ? (b.stageId === 6 ? 8 : 6) : b.stageId === 6 ? 6 : 4;
         for (let k = 0; k < arms; k++) {
           const a = b.spiralAngle + (k / arms) * Math.PI * 2;
-          this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.2, Math.cos(a) * 8.2, k % 2 === 0);
+          this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.4, Math.cos(a) * 8.4, k % 2 === 0);
+        }
+      } else if (b.stageId === 5) {
+        const count = b.phase === 2 ? 9 : 7;
+        for (let k = 0; k < count; k++) {
+          const a = (k / (count - 1) - 0.5) * 1.75;
+          this.spawnEnemyBullet(b.x, b.z + 1.8, Math.sin(a) * 9.0, Math.cos(a) * 9.0, k % 2 === 0);
         }
       } else {
-        // Fan barrage
         const count = b.phase === 2 ? 7 : 5;
         for (let k = 0; k < count; k++) {
           const a = ((k / (count - 1)) - 0.5) * 1.35;
@@ -1650,8 +1848,9 @@ export class SpaceForceEngine {
   }
 
   private damageBossSubPart(b: BossEntity, sp: BossSubPartRuntime, dmg: number): void {
-    sp.hp -= dmg;
-    b.hp = Math.max(1, b.hp - dmg * 0.45);
+    const scaled = dmg * this.stats.bossDamageMult;
+    sp.hp -= scaled;
+    b.hp = Math.max(1, b.hp - scaled * 0.45);
     this.audio.playEnemyHit();
     if (sp.hp <= 0 && sp.alive) {
       sp.alive = false;
@@ -1668,7 +1867,7 @@ export class SpaceForceEngine {
   }
 
   private damageBossCore(b: BossEntity, dmg: number): void {
-    b.hp -= dmg;
+    b.hp -= dmg * this.stats.bossDamageMult;
     this.audio.playEnemyHit();
 
     if (b.phase === 1 && b.hp <= b.maxHp * 0.5) {
@@ -1706,11 +1905,22 @@ export class SpaceForceEngine {
 
     this.hp = Math.max(0, this.hp - amount);
     this.untouched = false;
+    this.comboCount = 0;
+    this.comboTimer = 0;
     this.invulnTimer = 0.65;
     this.screenShake = Math.max(this.screenShake, 0.55);
     this.audio.playPlayerHit(false);
     this.gamepad.rumble(180, 0.7, 0.45);
     this.spawnSpark(this.playerX, this.playerZ, 0xef4444, 8);
+
+    if (this.hp > 0 && this.hp <= this.maxHp * 0.25 && this.stats.hasAutoShield && !this.autoShieldUsed) {
+      this.autoShieldUsed = true;
+      this.shieldTimer = 3.5;
+      this.audio.playShieldActivate();
+      this.spawnShockwave(this.playerX, this.playerZ, 0x38bdf8, 8);
+      this.emitWorldCallout('EMERGENCY AEGIS!', this.playerX, this.playerZ - 1.2, 'cyan');
+    }
+
     this.emitHud();
 
     if (this.hp <= 0) {
@@ -1772,7 +1982,7 @@ export class SpaceForceEngine {
 
       if (!this.missionEnding && dist < 1.05) {
         this.starsCollected += s.value;
-        this.score += 25;
+        this.score += Math.round(25 * (this.isEndless ? this.getComboMult() : 1));
         this.audio.playStarPickup();
         this.worldGroup.remove(s.mesh);
         this.stars.splice(i, 1);
@@ -1808,11 +2018,19 @@ export class SpaceForceEngine {
         if (a.progress >= 1) {
           a.rescued = true;
           this.astronautsRescued++;
-          this.score += Math.round(600 * getDifficultyDef(this.difficulty).scoreMult);
+          this.score += Math.round(600 * getDifficultyDef(this.difficulty).scoreMult * (this.isEndless ? this.getComboMult() : 1));
           this.starsCollected += 8;
+          if (this.stats.hasSalvageRepair) {
+            this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.18));
+          }
           this.audio.playRescueComplete();
           this.spawnShockwave(a.x, a.z, 0x4ade80, 5.5);
-          this.emitWorldCallout('ASTRONAUT RESCUED! +8★', a.x, a.z, 'green');
+          this.emitWorldCallout(
+            this.stats.hasSalvageRepair ? 'RESCUED! +8★ +HEAL' : 'ASTRONAUT RESCUED! +8★',
+            a.x,
+            a.z,
+            'green'
+          );
           this.worldGroup.remove(a.handle.group);
           this.astronauts.splice(i, 1);
           this.emitHud();
@@ -1857,8 +2075,20 @@ export class SpaceForceEngine {
 
       if (!this.missionEnding && Math.hypot(this.playerX - pk.x, this.playerZ - pk.z) < 1.45) {
         this.audio.playPowerupPickup();
-        if (pk.kind === 'overdrive') {
-          this.overdriveTimer = 7.5;
+        if (pk.kind === 'card') {
+          const unlocked = unlockRandomCard(this.saveRef);
+          if (unlocked) {
+            this.missionUnlockedCards.push(unlocked);
+            const cardDef = getPilotCardDef(unlocked);
+            this.stats = computePlayerStats(this.saveRef);
+            this.spawnShockwave(pk.x, pk.z, 0xc084fc, 7);
+            this.emitWorldCallout(`CARD: ${cardDef.name}!`, pk.x, pk.z, 'gold');
+          } else {
+            this.starsCollected += 25;
+            this.emitWorldCallout('MAX CARDS · +25★', pk.x, pk.z, 'gold');
+          }
+        } else if (pk.kind === 'overdrive') {
+          this.overdriveTimer = 7.5 * this.stats.overdriveDurationMult;
           this.emitWorldCallout('FIRE OVERDRIVE!', pk.x, pk.z, 'cyan');
         } else if (pk.kind === 'repair') {
           this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
@@ -2007,37 +2237,47 @@ export class SpaceForceEngine {
     const totalEnemies = Math.max(1, this.enemiesSpawned);
     const destroyRatio = Math.min(1, this.enemiesKilled / totalEnemies);
 
-    const earnedMedals: StageMedals = victory
-      ? {
-          destroy70: destroyRatio >= 0.7,
-          destroy100: destroyRatio >= 0.99,
-          rescueAll: this.astronautsTotal > 0 && this.astronautsRescued >= this.astronautsTotal,
-          untouched: this.untouched,
-        }
-      : { destroy70: false, destroy100: false, rescueAll: false, untouched: false };
+    let earnedMedals: StageMedals = { destroy70: false, destroy100: false, rescueAll: false, untouched: false };
+    let newlyEarned: StageMedals = { destroy70: false, destroy100: false, rescueAll: false, untouched: false };
 
-    const existing = this.saveRef.stageMedals[this.stageId][this.difficulty];
-    const newlyEarned: StageMedals = {
-      destroy70: earnedMedals.destroy70 && !existing.destroy70,
-      destroy100: earnedMedals.destroy100 && !existing.destroy100,
-      rescueAll: earnedMedals.rescueAll && !existing.rescueAll,
-      untouched: earnedMedals.untouched && !existing.untouched,
-    };
+    if (!this.isEndless) {
+      earnedMedals = victory
+        ? {
+            destroy70: destroyRatio >= 0.7,
+            destroy100: destroyRatio >= 0.99,
+            rescueAll: this.astronautsTotal > 0 && this.astronautsRescued >= this.astronautsTotal,
+            untouched: this.untouched,
+          }
+        : { destroy70: false, destroy100: false, rescueAll: false, untouched: false };
 
-    // Persist newly unlocked medals
-    existing.destroy70 = existing.destroy70 || earnedMedals.destroy70;
-    existing.destroy100 = existing.destroy100 || earnedMedals.destroy100;
-    existing.rescueAll = existing.rescueAll || earnedMedals.rescueAll;
-    existing.untouched = existing.untouched || earnedMedals.untouched;
+      const existing = this.saveRef.stageMedals[this.stageId][this.difficulty];
+      newlyEarned = {
+        destroy70: earnedMedals.destroy70 && !existing.destroy70,
+        destroy100: earnedMedals.destroy100 && !existing.destroy100,
+        rescueAll: earnedMedals.rescueAll && !existing.rescueAll,
+        untouched: earnedMedals.untouched && !existing.untouched,
+      };
+
+      existing.destroy70 = existing.destroy70 || earnedMedals.destroy70;
+      existing.destroy100 = existing.destroy100 || earnedMedals.destroy100;
+      existing.rescueAll = existing.rescueAll || earnedMedals.rescueAll;
+      existing.untouched = existing.untouched || earnedMedals.untouched;
+    }
 
     const baseStars = this.starsCollected;
-    const medalBonus = countMedals(newlyEarned) * 45 + (victory ? 35 : 0);
-    const totalStars = Math.round(baseStars * diff.starMult) + medalBonus;
+    const medalBonus = this.isEndless
+      ? this.endlessWave * 12
+      : countMedals(newlyEarned) * 45 + (victory ? 35 : 0);
+    const totalStars = Math.round((baseStars * diff.starMult + medalBonus) * this.stats.starValueMult);
 
     this.saveRef.stars += totalStars;
-    const newHighScore = this.score > this.saveRef.highScore;
+    let newHighScore = this.score > this.saveRef.highScore;
     if (newHighScore) {
       this.saveRef.highScore = this.score;
+    }
+    if (this.isEndless) {
+      const endlessBest = recordEndlessRun(this.saveRef, this.score, this.endlessWave, this.saveRef.selectedShip);
+      newHighScore = newHighScore || endlessBest;
     }
     persistSave(this.saveRef);
 
@@ -2058,6 +2298,9 @@ export class SpaceForceEngine {
       earnedMedals,
       newlyEarned,
       newHighScore,
+      isEndless: this.isEndless,
+      endlessWave: this.isEndless ? this.endlessWave : undefined,
+      unlockedCards: [...this.missionUnlockedCards],
     };
 
     // Short delay for explosion drama before showing debrief modal
@@ -2081,9 +2324,11 @@ export class SpaceForceEngine {
 
   private emitHud(): void {
     const stageDef = getStageDef(this.stageId);
-    const progress = this.boss
-      ? 1
-      : Math.min(0.99, this.missionTime / Math.max(1, this.bossSpawnTime));
+    const progress = this.isEndless
+      ? ((this.endlessWave - 1) % 3 + 1) / 3
+      : this.boss
+        ? 1
+        : Math.min(0.99, this.missionTime / Math.max(1, this.bossSpawnTime));
 
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.hp),
@@ -2106,9 +2351,12 @@ export class SpaceForceEngine {
       bossHp: this.boss ? Math.ceil(this.boss.hp) : 0,
       bossMaxHp: this.boss ? this.boss.maxHp : 1,
       bossPhase: this.boss ? this.boss.phase : 1,
-      stageCode: stageDef.code,
+      stageCode: this.isEndless ? `WAVE ${this.endlessWave}` : stageDef.code,
       stageName: stageDef.name,
       difficulty: this.difficulty,
+      isEndless: this.isEndless,
+      endlessWave: this.isEndless ? this.endlessWave : undefined,
+      comboMult: this.isEndless ? this.getComboMult() : undefined,
     });
   }
 

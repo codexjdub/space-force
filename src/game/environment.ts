@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import type { StageTheme } from '../types';
 
-export type StageTheme = 'shipyard' | 'asteroids' | 'dreadnought';
+export type { StageTheme };
 
 interface ScrollProp {
   mesh: THREE.Object3D;
@@ -70,7 +71,18 @@ export class SpaceEnvironment {
     canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
 
-    ctx.fillStyle = theme === 'shipyard' ? '#040916' : theme === 'asteroids' ? '#0e0804' : '#0b0509';
+    ctx.fillStyle =
+      theme === 'shipyard'
+        ? '#040916'
+        : theme === 'asteroids'
+          ? '#0e0804'
+          : theme === 'solar'
+            ? '#150602'
+            : theme === 'cryo'
+              ? '#040e1a'
+              : theme === 'singularity'
+                ? '#090418'
+                : '#0b0509';
     ctx.fillRect(0, 0, 512, 512);
 
     const blobs =
@@ -86,11 +98,29 @@ export class SpaceEnvironment {
               { x: 350, y: 320, r: 210, c: 'rgba(124, 45, 18, 0.35)' },
               { x: 250, y: 120, r: 170, c: 'rgba(245, 158, 11, 0.18)' },
             ]
-          : [
-              { x: 170, y: 220, r: 230, c: 'rgba(153, 27, 27, 0.36)' },
-              { x: 360, y: 300, r: 220, c: 'rgba(69, 10, 10, 0.42)' },
-              { x: 260, y: 140, r: 180, c: 'rgba(225, 29, 72, 0.18)' },
-            ];
+          : theme === 'solar'
+            ? [
+                { x: 256, y: 160, r: 260, c: 'rgba(234, 88, 12, 0.44)' },
+                { x: 140, y: 340, r: 210, c: 'rgba(217, 119, 6, 0.34)' },
+                { x: 380, y: 260, r: 180, c: 'rgba(250, 204, 21, 0.22)' },
+              ]
+            : theme === 'cryo'
+              ? [
+                  { x: 180, y: 200, r: 240, c: 'rgba(14, 165, 233, 0.36)' },
+                  { x: 350, y: 320, r: 220, c: 'rgba(6, 182, 212, 0.28)' },
+                  { x: 260, y: 140, r: 170, c: 'rgba(186, 230, 253, 0.2)' },
+                ]
+              : theme === 'singularity'
+                ? [
+                    { x: 256, y: 240, r: 250, c: 'rgba(124, 58, 237, 0.42)' },
+                    { x: 150, y: 350, r: 200, c: 'rgba(192, 132, 252, 0.24)' },
+                    { x: 370, y: 160, r: 175, c: 'rgba(234, 179, 8, 0.16)' },
+                  ]
+                : [
+                    { x: 170, y: 220, r: 230, c: 'rgba(153, 27, 27, 0.36)' },
+                    { x: 360, y: 300, r: 220, c: 'rgba(69, 10, 10, 0.42)' },
+                    { x: 260, y: 140, r: 180, c: 'rgba(225, 29, 72, 0.18)' },
+                  ];
 
     for (const b of blobs) {
       const grad = ctx.createRadialGradient(b.x, b.y, 12, b.x, b.y, b.r);
@@ -136,6 +166,12 @@ export class SpaceEnvironment {
       this.buildShipyardProps();
     } else if (theme === 'asteroids') {
       this.buildAsteroidProps();
+    } else if (theme === 'solar') {
+      this.buildSolarProps();
+    } else if (theme === 'cryo') {
+      this.buildCryoProps();
+    } else if (theme === 'singularity') {
+      this.buildSingularityProps();
     } else {
       this.buildDreadnoughtProps();
     }
@@ -370,6 +406,135 @@ export class SpaceEnvironment {
         speedMult: 1.25,
         wrapZ: 44,
         resetZ: -55,
+      });
+    }
+  }
+
+  private buildSolarProps(): void {
+    // Blazing Helios sun curvature below & golden plasma collector towers
+    const sunMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 1.25,
+      roughness: 0.4,
+      metalness: 0.1,
+    });
+    this.planetMesh = new THREE.Mesh(new THREE.SphereGeometry(26, 36, 26), sunMat);
+    this.planetMesh.position.set(2, -45, -10);
+    this.group.add(this.planetMesh);
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3f2e22, roughness: 0.48, metalness: 0.72 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const tower = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.4, 12), frameMat);
+      tower.add(base);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 11.4), glowMat);
+      rail.position.set(side * -2.2, 0.85, 0);
+      tower.add(rail);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.18, 8, 16), glowMat);
+      ring.position.set(0, 2.2, 0);
+      tower.add(ring);
+
+      tower.position.set(side * 10.6, -7.2, -52 + i * 18);
+      this.propsGroup.add(tower);
+      this.scrollProps.push({
+        mesh: tower,
+        speedMult: 1.05,
+        wrapZ: 42,
+        resetZ: -64,
+      });
+    }
+  }
+
+  private buildCryoProps(): void {
+    // Frozen drifting glacier crystals & cryo-locked hull fragments
+    const iceMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.55,
+      roughness: 0.18,
+      metalness: 0.35,
+    });
+    const darkIce = new THREE.MeshStandardMaterial({
+      color: 0x1e3a5f,
+      roughness: 0.45,
+      metalness: 0.55,
+    });
+
+    for (let i = 0; i < 16; i++) {
+      const shard = new THREE.Mesh(
+        new THREE.OctahedronGeometry(1.1 + (i % 4) * 0.7, 0),
+        i % 2 === 0 ? iceMat : darkIce
+      );
+      shard.scale.set(0.8, 1.7, 0.8);
+      const side = i % 2 === 0 ? -1 : 1;
+      shard.position.set(
+        side * (6.2 + (i % 5) * 2.8) + (Math.random() - 0.5) * 3,
+        -6.5 - (i % 4) * 2.2,
+        -56 + i * 7.2
+      );
+      this.propsGroup.add(shard);
+      this.scrollProps.push({
+        mesh: shard,
+        speedMult: 0.9 + (i % 3) * 0.2,
+        rotSpeed: new THREE.Vector3(0.35, 0.55, 0.25),
+        wrapZ: 42,
+        resetZ: -62,
+      });
+    }
+  }
+
+  private buildSingularityProps(): void {
+    // Massive dark event horizon sphere with glowing gold & violet accretion rings
+    const bhMat = new THREE.MeshBasicMaterial({ color: 0x05020a });
+    this.planetMesh = new THREE.Mesh(new THREE.SphereGeometry(14, 32, 24), bhMat);
+    this.planetMesh.position.set(0, -34, -12);
+
+    const ringA = new THREE.Mesh(
+      new THREE.TorusGeometry(20, 0.95, 10, 48),
+      new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.65 })
+    );
+    ringA.rotation.x = Math.PI * 0.44;
+    this.planetMesh.add(ringA);
+
+    const ringB = new THREE.Mesh(
+      new THREE.TorusGeometry(24.5, 0.45, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.55 })
+    );
+    ringB.rotation.x = Math.PI * 0.48;
+    this.planetMesh.add(ringB);
+    this.group.add(this.planetMesh);
+
+    const pylonMat = new THREE.MeshStandardMaterial({
+      color: 0x312e81,
+      emissive: 0x6d28d9,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      metalness: 0.72,
+    });
+    const goldMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+    for (let i = 0; i < 8; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const gate = new THREE.Group();
+      const pillar = new THREE.Mesh(new THREE.OctahedronGeometry(1.8, 0), pylonMat);
+      pillar.scale.set(1, 2.2, 1);
+      gate.add(pillar);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 6, 18), goldMat);
+      halo.rotation.x = Math.PI / 2;
+      gate.add(halo);
+
+      gate.position.set(side * 11.2, -6.5, -54 + i * 14);
+      this.propsGroup.add(gate);
+      this.scrollProps.push({
+        mesh: gate,
+        speedMult: 1.15,
+        rotSpeed: new THREE.Vector3(0, 0.7 * side, 0),
+        wrapZ: 42,
+        resetZ: -64,
       });
     }
   }

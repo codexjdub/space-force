@@ -1,4 +1,4 @@
-import type { ShipId } from '../types';
+import type { ShipId, StageTheme } from '../types';
 import type {
   CanvasAstronautView,
   CanvasBossView,
@@ -106,7 +106,7 @@ function finish32BitSprite(canvas: HTMLCanvasElement, outlineHex = '#08091a', li
 /**
  * Renders a 4x4 Bayer ordered-dithered cosmic space background tile with rich nebula bands
  */
-function bakeDitheredBackdrop(w: number, h: number, theme: 'shipyard' | 'asteroids' | 'dreadnought'): HTMLCanvasElement {
+function bakeDitheredBackdrop(w: number, h: number, theme: StageTheme): HTMLCanvasElement {
   const [c, g] = makeCanvas(w, h);
   const img = g.createImageData(w, h);
 
@@ -129,14 +129,41 @@ function bakeDitheredBackdrop(w: number, h: number, theme: 'shipyard' | 'asteroi
             hexToRgb('#6b2d0f'),
             hexToRgb('#8a3c12'),
           ]
-        : [
-            hexToRgb('#0c0308'),
-            hexToRgb('#1b0610'),
-            hexToRgb('#2e0a1a'),
-            hexToRgb('#470f23'),
-            hexToRgb('#5e142a'),
-            hexToRgb('#781b30'),
-          ];
+        : theme === 'solar'
+          ? [
+              hexToRgb('#140402'),
+              hexToRgb('#2a0903'),
+              hexToRgb('#4a1306'),
+              hexToRgb('#782208'),
+              hexToRgb('#a6370a'),
+              hexToRgb('#d95b0d'),
+            ]
+          : theme === 'cryo'
+            ? [
+                hexToRgb('#040b18'),
+                hexToRgb('#08172b'),
+                hexToRgb('#0d2642'),
+                hexToRgb('#133a5e'),
+                hexToRgb('#1a527a'),
+                hexToRgb('#267096'),
+              ]
+            : theme === 'singularity'
+              ? [
+                  hexToRgb('#080314'),
+                  hexToRgb('#14072b'),
+                  hexToRgb('#250d4d'),
+                  hexToRgb('#3b1573'),
+                  hexToRgb('#541f96'),
+                  hexToRgb('#6d2cb8'),
+                ]
+              : [
+                  hexToRgb('#0c0308'),
+                  hexToRgb('#1b0610'),
+                  hexToRgb('#2e0a1a'),
+                  hexToRgb('#470f23'),
+                  hexToRgb('#5e142a'),
+                  hexToRgb('#781b30'),
+                ];
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -636,7 +663,7 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
   private bh = 380;
   private bgStars: BgStar[] = [];
 
-  private bgTiles: Record<'shipyard' | 'asteroids' | 'dreadnought', HTMLCanvasElement>;
+  private bgTiles: Record<StageTheme, HTMLCanvasElement>;
   private readonly shipFrames: Record<ShipId, { left: HTMLCanvasElement; center: HTMLCanvasElement; right: HTMLCanvasElement }>;
   private readonly scoutSprite: HTMLCanvasElement;
   private readonly interceptorSprite: HTMLCanvasElement;
@@ -689,6 +716,9 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       shipyard: bakeDitheredBackdrop(320, 380, 'shipyard'),
       asteroids: bakeDitheredBackdrop(320, 380, 'asteroids'),
       dreadnought: bakeDitheredBackdrop(320, 380, 'dreadnought'),
+      solar: bakeDitheredBackdrop(320, 380, 'solar'),
+      cryo: bakeDitheredBackdrop(320, 380, 'cryo'),
+      singularity: bakeDitheredBackdrop(320, 380, 'singularity'),
     };
 
     this.resize(window.innerWidth, window.innerHeight);
@@ -873,6 +903,46 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
         const ay = Math.round(((i * 78 + scrollY * (1.2 + (i % 3) * 0.5)) % (this.bh + 90)) - 45);
         g.drawImage(sprite, ax - Math.round(sprite.width / 2), ay - Math.round(sprite.height / 2));
       }
+    } else if (theme === 'solar') {
+      // Glowing solar collector rails & plasma flares flanking the corridor
+      const rect = this.getPlayfieldRect(this.bw, this.bh);
+      const step = 64;
+      const off = Math.round((state.scrollOffset * 28) % step);
+      for (let y = -step + off; y < this.bh + step; y += step) {
+        g.fillStyle = '#451a03';
+        g.fillRect(rect.left - 8, y, 24, step - 4);
+        g.fillRect(rect.left + rect.width - 16, y, 24, step - 4);
+        g.fillStyle = '#f97316';
+        g.fillRect(rect.left + 8, y + 6, 5, step - 16);
+        g.fillRect(rect.left + rect.width - 13, y + 6, 5, step - 16);
+        g.fillStyle = '#fef08a';
+        g.fillRect(rect.left + 10, y + 12, 2, step - 28);
+        g.fillRect(rect.left + rect.width - 12, y + 12, 2, step - 28);
+      }
+    } else if (theme === 'cryo') {
+      // Drifting frozen crystals & glacier fragments
+      for (let i = 0; i < 10; i++) {
+        const cx = Math.round((i * 127 + 28) % this.bw);
+        const cy = Math.round(((i * 84 + scrollY * (1.1 + (i % 3) * 0.4)) % (this.bh + 80)) - 40);
+        const r = 10 + (i % 3) * 5;
+        pxPoly(g, [[cx, cy - r], [cx + r * 0.7, cy], [cx, cy + r], [cx - r * 0.7, cy]], '#0c4a6e');
+        pxPoly(g, [[cx, cy - r + 2], [cx + r * 0.45, cy], [cx, cy + r - 3], [cx - r * 0.45, cy]], '#38bdf8');
+        g.fillStyle = '#e0f2fe';
+        g.fillRect(cx - 2, cy - Math.round(r * 0.5), 3, Math.round(r * 0.7));
+      }
+    } else if (theme === 'singularity') {
+      // Deep quantum rift concentric pixel rings pulsing in background
+      const midX = Math.round(this.bw / 2);
+      const midY = Math.round(this.bh * 0.36);
+      for (let r = 0; r < 4; r++) {
+        const rad = ((r * 38 + state.time * 24) % 150) + 18;
+        g.strokeStyle = r % 2 === 0 ? 'rgba(192, 132, 252, 0.32)' : 'rgba(250, 204, 21, 0.22)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(midX, midY, Math.round(rad), 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.drawImage(this.galaxyBig, midX - 58, midY - 58);
     } else {
       this.drawPixelDreadnoughtBg(g, state.scrollOffset);
     }
@@ -1332,6 +1402,50 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       this.fillPixelCircle(g, p.x, p.y, 5);
       g.fillStyle = '#fef08a';
       g.fillRect(p.x - 1, p.y - 1, 3, 3);
+    } else if (e.kind === 'sniper') {
+      // Sleek violet-crimson Rail Sniper dart with glowing barrel spine
+      g.fillStyle = '#08091a';
+      pxPoly(g, [[p.x, p.y + 18], [p.x - 13, p.y - 10], [p.x, p.y - 15], [p.x + 13, p.y - 10]], '#08091a');
+      pxPoly(g, [[p.x, p.y + 16], [p.x - 11, p.y - 9], [p.x, p.y - 13], [p.x + 11, p.y - 9]], e.hitFlash > 0 ? '#ffffff' : '#6d28d9');
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(p.x - 3, p.y - 11, 6, 22);
+      g.fillStyle = '#f43f5e';
+      g.fillRect(p.x - 1, p.y - 8, 2, 22);
+      g.fillStyle = '#fef08a';
+      g.fillRect(p.x - 2, p.y + 12, 4, 4);
+    } else if (e.kind === 'shielded') {
+      // Heavy bronze-steel Aegis Cruiser with glowing cyan energy ring
+      g.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(p.x, p.y, 20 + Math.round(Math.sin(e.age * 8) * 1.5), 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 16, p.y - 14, 32, 28);
+      g.fillStyle = e.hitFlash > 0 ? '#ffffff' : '#b45309';
+      g.fillRect(p.x - 14, p.y - 12, 28, 24);
+      g.fillStyle = '#94a3b8';
+      g.fillRect(p.x - 10, p.y - 10, 20, 18);
+      g.fillStyle = '#fb923c';
+      g.fillRect(p.x - 4, p.y - 4, 8, 8);
+      g.fillStyle = '#fef08a';
+      g.fillRect(p.x - 2, p.y - 2, 4, 4);
+    } else if (e.kind === 'carrier') {
+      // Wide twin-bay violet/steel Drone Carrier
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 24, p.y - 16, 48, 32);
+      g.fillStyle = e.hitFlash > 0 ? '#ffffff' : '#475569';
+      g.fillRect(p.x - 22, p.y - 14, 44, 28);
+      g.fillStyle = '#6d28d9';
+      g.fillRect(p.x - 21, p.y - 12, 12, 24);
+      g.fillRect(p.x + 9, p.y - 12, 12, 24);
+      g.fillStyle = '#fde047';
+      g.fillRect(p.x - 19, p.y + 8, 8, 4);
+      g.fillRect(p.x + 11, p.y + 8, 8, 4);
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(p.x - 7, p.y - 8, 14, 14);
+      g.fillStyle = '#f97316';
+      g.fillRect(p.x - 4, p.y - 3, 8, 3);
     } else {
       const sp =
         e.kind === 'frigate'
@@ -1346,12 +1460,12 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
     }
 
-    if ((e.kind === 'frigate' || e.kind === 'turret') && e.hp < e.maxHp) {
-      const w = e.kind === 'frigate' ? 34 : 22;
+    if ((e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier') && e.hp < e.maxHp) {
+      const w = e.kind === 'carrier' ? 40 : e.kind === 'frigate' || e.kind === 'shielded' ? 34 : 22;
       const ratio = Math.max(0, e.hp / Math.max(1, e.maxHp));
       g.fillStyle = '#08091a';
       g.fillRect(p.x - Math.round(w / 2) - 1, p.y - 26, w + 2, 5);
-      g.fillStyle = '#f97316';
+      g.fillStyle = e.kind === 'shielded' ? '#38bdf8' : '#f97316';
       g.fillRect(p.x - Math.round(w / 2), p.y - 25, Math.round(w * ratio), 3);
     }
   }
@@ -1380,9 +1494,38 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
     }
 
-    const accentDark = b.stageId === 2 ? '#92400e' : b.stageId === 3 ? '#881337' : '#7f1d1d';
-    const accentMid = b.stageId === 2 ? '#d97706' : b.stageId === 3 ? '#e11d48' : '#dc2626';
-    const accentHi = b.stageId === 2 ? '#fde047' : b.stageId === 3 ? '#fda4af' : '#fca5a5';
+    const accentDark =
+      b.stageId === 2 || b.stageId === 4
+        ? '#92400e'
+        : b.stageId === 5
+          ? '#075985'
+          : b.stageId === 6
+            ? '#4c1d95'
+            : b.stageId === 3
+              ? '#881337'
+              : '#7f1d1d';
+    const accentMid =
+      b.stageId === 2
+        ? '#d97706'
+        : b.stageId === 4
+          ? '#f97316'
+          : b.stageId === 5
+            ? '#0ea5e9'
+            : b.stageId === 6
+              ? '#9333ea'
+              : b.stageId === 3
+                ? '#e11d48'
+                : '#dc2626';
+    const accentHi =
+      b.stageId === 2 || b.stageId === 4
+        ? '#fde047'
+        : b.stageId === 5
+          ? '#bae6fd'
+          : b.stageId === 6
+            ? '#e9d5ff'
+            : b.stageId === 3
+              ? '#fda4af'
+              : '#fca5a5';
 
     // Wing armored bridge girders with rivets
     g.fillStyle = '#08091a';
@@ -1485,7 +1628,25 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
 
   private drawPickup(g: CanvasRenderingContext2D, pk: CanvasPickupView): void {
     const p = this.worldToBuf(pk.x, pk.z);
-    const colors: Record<CanvasPickupView['kind'], [string, string]> = {
+    const bob = Math.round(Math.sin(pk.age * 6) * 2.5);
+    if (pk.kind === 'card') {
+      // Gleaming holographic Pilot Card with gold bevel border
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 8, p.y - 10 + bob, 16, 20);
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 7, p.y - 9 + bob, 14, 18);
+      g.fillStyle = '#6d28d9';
+      g.fillRect(p.x - 5, p.y - 7 + bob, 10, 14);
+      g.fillStyle = '#c084fc';
+      g.fillRect(p.x - 4, p.y - 6 + bob, 8, 5);
+      g.fillStyle = '#fef08a';
+      g.fillRect(p.x - 2, p.y - 5 + bob, 4, 3);
+      g.fillRect(p.x - 3, p.y + 1 + bob, 6, 2);
+      g.fillRect(p.x - 2, p.y + 4 + bob, 4, 1);
+      return;
+    }
+
+    const colors: Record<Exclude<CanvasPickupView['kind'], 'card'>, [string, string]> = {
       overdrive: ['#0284c7', '#7dd3fc'],
       repair: ['#16a34a', '#86efac'],
       shield: ['#0369a1', '#38bdf8'],
@@ -1493,7 +1654,6 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       bomb: ['#d97706', '#fef08a'],
     };
     const [outer, inner] = colors[pk.kind];
-    const bob = Math.round(Math.sin(pk.age * 6) * 2.5);
     g.fillStyle = '#08091a';
     g.fillRect(p.x - 8, p.y - 8 + bob, 16, 16);
     g.fillStyle = outer;

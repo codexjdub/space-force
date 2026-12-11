@@ -1,8 +1,12 @@
 import {
   DIFFICULTIES,
+  ENDLESS_STAGE_DEF,
+  ENDLESS_STAGE_ID,
+  PILOT_CARDS,
   SHIPS,
   STAGES,
   UPGRADES,
+  getPilotCardDef,
   getShipDef,
   getStageDef,
   getUpgradeCost,
@@ -12,6 +16,7 @@ import {
   type SaveData,
   type ShipId,
   type UpgradeKey,
+  type VisualStyle,
 } from '../types';
 import {
   buyUpgrade,
@@ -29,9 +34,8 @@ import { SpaceForceEngine, type GamepadMenuAction } from '../game/engine';
 import { CanvasArcadeEngine } from '../game/canvasEngine';
 import { GamepadManager } from '../game/gamepad';
 import type { EngineCallbacks, IGameEngine } from '../game/engineInterface';
-import type { VisualStyle } from '../types';
 
-type HangarTab = 'missions' | 'hangar' | 'shipyard';
+type HangarTab = 'missions' | 'hangar' | 'cards' | 'shipyard';
 type ScreenState = 'hangar' | 'hud' | 'paused' | 'debrief';
 
 const UPGRADE_TONE: Record<UpgradeKey, 'emerald' | 'amber'> = {
@@ -197,6 +201,7 @@ export class SpaceForceUI {
     if (el.dataset.stage) return `stage:${el.dataset.stage}`;
     if (el.dataset.diff) return `diff:${el.dataset.diff}`;
     if (el.dataset.upgrade) return `upgrade:${el.dataset.upgrade}`;
+    if (el.dataset.card) return `card:${el.dataset.card}`;
     if (el.dataset.previewShip) return `ship:${el.dataset.previewShip}`;
     return el.textContent?.trim().slice(0, 24) ?? 'item';
   }
@@ -251,6 +256,8 @@ export class SpaceForceUI {
       pushRow(Array.from(this.uiRoot.querySelectorAll<HTMLElement>('[data-diff]')));
     } else if (this.activeTab === 'hangar') {
       this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade]').forEach((el) => pushRow([el]));
+    } else if (this.activeTab === 'cards') {
+      this.uiRoot.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => pushRow([el]));
     } else if (this.activeTab === 'shipyard') {
       this.uiRoot.querySelectorAll<HTMLElement>('[data-preview-ship]').forEach((el) => pushRow([el]));
     }
@@ -421,7 +428,7 @@ export class SpaceForceUI {
     }
 
     // Hangar shortcuts + universal activation
-    const tabs: HangarTab[] = ['missions', 'hangar', 'shipyard'];
+    const tabs: HangarTab[] = ['missions', 'hangar', 'cards', 'shipyard'];
     if (action === 'prevTab' || action === 'nextTab') {
       this.padNavActive = true;
       this.audio.playUiClick();
@@ -476,7 +483,8 @@ export class SpaceForceUI {
     this.audio.unlock();
     this.audio.playUiClick();
     if (!isStageUnlocked(this.save, this.selectedStageId)) return;
-    if (!isDifficultyUnlocked(this.save, this.selectedStageId, this.selectedDifficulty)) {
+    const isEndless = this.selectedStageId === ENDLESS_STAGE_ID;
+    if (isEndless || !isDifficultyUnlocked(this.save, this.selectedStageId, this.selectedDifficulty)) {
       this.selectedDifficulty = 'normal';
     }
     this.screen = 'hud';
@@ -530,9 +538,11 @@ export class SpaceForceUI {
 
   private renderHangar(): void {
     const totalMedals = getTotalMedals(this.save);
+    const maxMedals = STAGES.length * 12;
     const activeShip = getShipDef(this.save.selectedShip);
     const stats = computePlayerStats(this.save);
     const stageDef = getStageDef(this.selectedStageId);
+    const isEndlessSelected = this.selectedStageId === ENDLESS_STAGE_ID;
     const style = this.save.visualStyle;
     const editionLabel =
       style === 'pixel' ? 'Retro 32-Bit Pixel Art' : '3D Orbital Arcade Strike';
@@ -542,7 +552,9 @@ export class SpaceForceUI {
         ? 'MISSION SELECT'
         : this.activeTab === 'hangar'
           ? 'HANGAR DECK'
-          : 'SHIPYARD BAY';
+          : this.activeTab === 'cards'
+            ? 'PILOT CARDS'
+            : 'SHIPYARD BAY';
 
     const armorBars = Math.min(6, Math.max(1, Math.round(activeShip.hullMult * 4)));
     const speedBars = Math.min(6, Math.max(1, Math.round(activeShip.speedMult * 4)));
@@ -582,7 +594,7 @@ export class SpaceForceUI {
             </div>
             <div class="stat-chip" title="Total Stage Medals">
               <span>◆</span>
-              <span class="medal-val">${totalMedals} / 36</span>
+              <span class="medal-val">${totalMedals} / ${maxMedals}</span>
             </div>
             <button id="btn-control-mode" class="icon-btn" title="Switch mouse steering mode">
               ${this.save.controlMode === 'follow' ? 'MOUSE: FOLLOW' : 'MOUSE: DRAG'}
@@ -637,6 +649,7 @@ export class SpaceForceUI {
             <nav class="panel-tabs">
               <button class="tab-btn ${this.activeTab === 'missions' ? 'active' : ''}" data-tab="missions">MISSIONS</button>
               <button class="tab-btn ${this.activeTab === 'hangar' ? 'active' : ''}" data-tab="hangar">HANGAR</button>
+              <button class="tab-btn ${this.activeTab === 'cards' ? 'active' : ''}" data-tab="cards">CARDS</button>
               <button class="tab-btn ${this.activeTab === 'shipyard' ? 'active' : ''}" data-tab="shipyard">SHIPYARD</button>
             </nav>
 
@@ -652,14 +665,20 @@ export class SpaceForceUI {
                   ? this.buildMissionsHtml()
                   : this.activeTab === 'hangar'
                     ? this.buildHangarHtml()
-                    : this.buildShipyardHtml()
+                    : this.activeTab === 'cards'
+                      ? this.buildCardsHtml()
+                      : this.buildShipyardHtml()
               }
             </div>
 
             <div class="panel-footer">
               <button id="btn-launch" class="launch-btn" ${isStageUnlocked(this.save, this.selectedStageId) ? '' : 'disabled'}>
-                <span class="launch-main">LAUNCH · ${stageDef.code} (${this.selectedDifficulty.toUpperCase()})</span>
-                <span class="launch-sub">READY TO SORTIE</span>
+                <span class="launch-main">${
+                  isEndlessSelected
+                    ? 'LAUNCH · ENDLESS SURVIVAL'
+                    : `LAUNCH · ${stageDef.code} (${this.selectedDifficulty.toUpperCase()})`
+                }</span>
+                <span class="launch-sub">${isEndlessSelected ? 'INFINITE BOSS RUSH' : 'READY TO SORTIE'}</span>
               </button>
             </div>
           </aside>
@@ -670,8 +689,47 @@ export class SpaceForceUI {
     this.bindHangarEvents();
   }
 
+  private buildEndlessLeaderboardHtml(): string {
+    const scores = this.save.endlessScores;
+    if (scores.length === 0) {
+      return `
+        <div class="endless-board">
+          <div class="endless-board-head">
+            <span>ENDLESS LEADERBOARD · TOP 5</span>
+            <span>BEST WAVE: ${this.save.endlessBestWave}</span>
+          </div>
+          <div class="endless-empty">No survival runs recorded yet. Launch Endless Survival to set your first record!</div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="endless-board">
+        <div class="endless-board-head">
+          <span>ENDLESS LEADERBOARD · TOP 5</span>
+          <span>BEST WAVE: ${this.save.endlessBestWave}</span>
+        </div>
+        ${scores
+          .map(
+            (entry, idx) => `
+          <div class="endless-row">
+            <span class="endless-rank">#${idx + 1}</span>
+            <span class="endless-score">${entry.score.toLocaleString()}</span>
+            <span class="endless-wave">W${entry.wave}</span>
+            <span class="endless-ship">${getShipDef(entry.shipId).codename}</span>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
   private buildMissionsHtml(): string {
     const totalMedals = getTotalMedals(this.save);
+    const topEndlessScore = this.save.endlessScores[0]?.score ?? 0;
+    const endlessSelected = this.selectedStageId === ENDLESS_STAGE_ID;
+
     const stageCards = STAGES.map((stage) => {
       const unlocked = isStageUnlocked(this.save, stage.id);
       const selected = stage.id === this.selectedStageId;
@@ -705,6 +763,29 @@ export class SpaceForceUI {
       `;
     }).join('');
 
+    const endlessCard = `
+      <button class="stage-card endless-card ${endlessSelected ? 'selected' : ''}" data-stage="${ENDLESS_STAGE_ID}">
+        <div class="stage-card-head">
+          <span class="stage-code">∞ ${ENDLESS_STAGE_DEF.code} · ${ENDLESS_STAGE_DEF.sector}</span>
+          <span class="boss-tag">BOSS RUSH EVERY 3RD WAVE</span>
+        </div>
+        <div class="stage-name">${ENDLESS_STAGE_DEF.name}</div>
+        <div class="stage-desc">${ENDLESS_STAGE_DEF.description}</div>
+        <div class="stage-medal-strip">
+          <span class="boss-tag endless-stat-tag">BEST WAVE: ${this.save.endlessBestWave}</span>
+          <span class="boss-tag endless-stat-tag">TOP SCORE: ${topEndlessScore.toLocaleString()}</span>
+        </div>
+      </button>
+    `;
+
+    if (endlessSelected) {
+      return `
+        ${endlessCard}
+        ${this.buildEndlessLeaderboardHtml()}
+        ${stageCards}
+      `;
+    }
+
     const diffButtons = DIFFICULTIES.map((d) => {
       const unlocked = isDifficultyUnlocked(this.save, this.selectedStageId, d.id);
       const selected = this.selectedDifficulty === d.id;
@@ -719,6 +800,7 @@ export class SpaceForceUI {
     const curMedals = this.save.stageMedals[this.selectedStageId][this.selectedDifficulty];
     return `
       ${stageCards}
+      ${endlessCard}
       <div class="diff-row">${diffButtons}</div>
       <div class="medal-legend">
         <div class="medal-legend-item ${curMedals.destroy70 ? 'earned' : ''}">${curMedals.destroy70 ? '★' : '○'} 70% Enemies Destroyed</div>
@@ -727,6 +809,46 @@ export class SpaceForceUI {
         <div class="medal-legend-item ${curMedals.untouched ? 'earned' : ''}">${curMedals.untouched ? '★' : '○'} Stay Untouched</div>
       </div>
     `;
+  }
+
+  private buildCardsHtml(): string {
+    const unlockedCount = this.save.unlockedCards.length;
+    const summary = `
+      <div class="cards-summary">
+        <div class="cards-summary-title">${unlockedCount} / ${PILOT_CARDS.length} PILOT CARDS COLLECTED</div>
+        <div class="cards-summary-sub">Permanent passive perks · Rare drops from Elite Cruisers, Carriers & Sector Bosses.</div>
+      </div>
+    `;
+
+    const list = PILOT_CARDS.map((c) => {
+      const unlocked = this.save.unlockedCards.includes(c.id);
+      const rarityClass = `rarity-${c.rarity.toLowerCase()}`;
+      return `
+        <button
+          type="button"
+          class="card-item ${unlocked ? 'unlocked' : 'locked'}"
+          data-card="${c.id}"
+          style="--card-accent: ${c.accent}"
+        >
+          <div class="card-item-head">
+            <div class="card-title-group">
+              <span class="card-rarity ${rarityClass}">${c.rarity}</span>
+              <span class="card-name">${unlocked ? c.name : 'CLASSIFIED CARD'}</span>
+            </div>
+            <span class="card-bonus-pill">${unlocked ? c.shortBonus : 'LOCKED'}</span>
+          </div>
+          <div class="card-desc">
+            ${
+              unlocked
+                ? c.description
+                : 'Recover holographic Pilot Card drops from Elite Hostiles & Sector Bosses to permanently activate.'
+            }
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    return `${summary}${list}`;
   }
 
   private buildHangarHtml(): string {
@@ -1015,7 +1137,11 @@ export class SpaceForceUI {
   private updateHudDom(s: HudSnapshot): void {
     const q = (id: string) => this.uiRoot.querySelector<HTMLElement>(id);
     const stageEl = q('#hud-stage');
-    if (stageEl) stageEl.textContent = `${s.stageCode} · ${s.difficulty.toUpperCase()}`;
+    if (stageEl) {
+      stageEl.textContent = s.isEndless
+        ? `ENDLESS · WAVE ${s.endlessWave ?? 1}`
+        : `${s.stageCode} · ${s.difficulty.toUpperCase()}`;
+    }
 
     const scoreEl = q('#hud-score');
     if (scoreEl) scoreEl.textContent = s.score.toLocaleString();
@@ -1031,7 +1157,16 @@ export class SpaceForceUI {
     if (hullText) hullText.textContent = `HULL ${s.hp} / ${s.maxHp}`;
 
     const odEl = q('#hud-overdrive');
-    if (odEl) odEl.textContent = s.overdriveTimer > 0 ? `OVERDRIVE ${s.overdriveTimer.toFixed(1)}s` : '';
+    if (odEl) {
+      const tags: string[] = [];
+      if (s.isEndless && (s.comboMult ?? 1) > 1.05) {
+        tags.push(`COMBO ${(s.comboMult ?? 1).toFixed(1)}x`);
+      }
+      if (s.overdriveTimer > 0) {
+        tags.push(`OVERDRIVE ${s.overdriveTimer.toFixed(1)}s`);
+      }
+      odEl.textContent = tags.join(' · ');
+    }
 
     const progFill = q('#hud-progress-fill');
     if (progFill) progFill.style.width = `${Math.round(s.progress * 100)}%`;
@@ -1044,8 +1179,12 @@ export class SpaceForceUI {
 
     const killsEl = q('#hud-kills');
     if (killsEl) {
-      const pct = Math.round((s.enemiesKilled / Math.max(1, s.enemiesTotal)) * 100);
-      killsEl.textContent = `DESTROYED ${pct}%`;
+      if (s.isEndless) {
+        killsEl.textContent = `KILLS ${s.enemiesKilled}`;
+      } else {
+        const pct = Math.round((s.enemiesKilled / Math.max(1, s.enemiesTotal)) * 100);
+        killsEl.textContent = `DESTROYED ${pct}%`;
+      }
     }
 
     const bossBox = q('#hud-boss');
@@ -1157,9 +1296,11 @@ export class SpaceForceUI {
   private renderDebrief(): void {
     const r = this.lastResult;
     if (!r) return;
+    const isEndless = Boolean(r.isEndless || r.stageId === ENDLESS_STAGE_ID);
     const stageDef = getStageDef(r.stageId);
     const nextStageId = r.stageId + 1;
-    const canAdvance = r.victory && nextStageId <= STAGES.length && isStageUnlocked(this.save, nextStageId);
+    const canAdvance =
+      !isEndless && r.victory && nextStageId <= STAGES.length && isStageUnlocked(this.save, nextStageId);
     const pct = Math.round(r.destroyRatio * 100);
 
     const medalItems = [
@@ -1168,6 +1309,13 @@ export class SpaceForceUI {
       { label: 'All Rescued', earned: r.earnedMedals.rescueAll, fresh: r.newlyEarned.rescueAll },
       { label: 'Untouched', earned: r.earnedMedals.untouched, fresh: r.newlyEarned.untouched },
     ];
+
+    const cardBanner =
+      r.unlockedCards && r.unlockedCards.length > 0
+        ? `<div class="debrief-card-note">★ NEW PILOT CARD UNLOCKED: ${r.unlockedCards
+            .map((id) => `${getPilotCardDef(id).name} (${getPilotCardDef(id).shortBonus})`)
+            .join(', ')}</div>`
+        : '';
 
     const unlockBanner =
       this.newlyUnlockedShips.length > 0
@@ -1180,15 +1328,25 @@ export class SpaceForceUI {
       <div class="modal-backdrop">
         <div class="modal-card">
           <div class="modal-header">
-            <div class="modal-kicker ${r.victory ? '' : 'fail'}">
-              ${stageDef.code} · ${stageDef.name.toUpperCase()} (${r.difficulty.toUpperCase()})
+            <div class="modal-kicker ${r.victory || isEndless ? '' : 'fail'}">
+              ${
+                isEndless
+                  ? `ENDLESS SURVIVAL · REACHED WAVE ${r.endlessWave ?? 1}`
+                  : `${stageDef.code} · ${stageDef.name.toUpperCase()} (${r.difficulty.toUpperCase()})`
+              }
             </div>
-            <h2 class="modal-title">${r.victory ? 'SECTOR CLEARED' : 'SHIP DESTROYED'}</h2>
+            <h2 class="modal-title">${
+              isEndless
+                ? `SURVIVAL ENDED · WAVE ${r.endlessWave ?? 1}`
+                : r.victory
+                  ? 'SECTOR CLEARED'
+                  : 'SHIP DESTROYED'
+            }</h2>
           </div>
 
           <div class="debrief-grid">
             <div class="debrief-stat">
-              <div class="debrief-stat-lbl">Mission Score${r.newHighScore ? ' · NEW BEST' : ''}</div>
+              <div class="debrief-stat-lbl">${isEndless ? 'Endless Score' : 'Mission Score'}${r.newHighScore ? ' · NEW BEST' : ''}</div>
               <div class="debrief-stat-val">${r.score.toLocaleString()}</div>
             </div>
             <div class="debrief-stat">
@@ -1196,8 +1354,12 @@ export class SpaceForceUI {
               <div class="debrief-stat-val gold">+★ ${r.totalStars}</div>
             </div>
             <div class="debrief-stat">
-              <div class="debrief-stat-lbl">Hostiles Destroyed</div>
-              <div class="debrief-stat-val">${pct}% (${r.enemiesKilled}/${r.enemiesTotal})</div>
+              <div class="debrief-stat-lbl">${isEndless ? 'Waves & Kills' : 'Hostiles Destroyed'}</div>
+              <div class="debrief-stat-val">${
+                isEndless
+                  ? `WAVE ${r.endlessWave ?? 1} · ${r.enemiesKilled} KILLS`
+                  : `${pct}% (${r.enemiesKilled}/${r.enemiesTotal})`
+              }</div>
             </div>
             <div class="debrief-stat">
               <div class="debrief-stat-lbl">Astronauts Rescued</div>
@@ -1205,7 +1367,10 @@ export class SpaceForceUI {
             </div>
           </div>
 
-          <div class="debrief-medals">
+          ${
+            isEndless
+              ? this.buildEndlessLeaderboardHtml()
+              : `<div class="debrief-medals">
             ${medalItems
               .map(
                 (m) => `
@@ -1216,8 +1381,10 @@ export class SpaceForceUI {
             `
               )
               .join('')}
-          </div>
+          </div>`
+          }
 
+          ${cardBanner}
           ${unlockBanner}
 
           <div class="modal-actions">
