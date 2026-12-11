@@ -1520,22 +1520,22 @@ body[data-theme='pixel'] .launch-btn {
 body[data-theme='pixel'] {
   --font-display: 'Press Start 2P', monospace;
   --font-hud: 'Silkscreen', monospace;
-  --font-body: 'Silkscreen', monospace;
+  --font-mono: 'Share Tech Mono', 'Rajdhani', monospace;
+  --font-body: 'Share Tech Mono', 'Rajdhani', monospace;
   --radius-sm: 0px;
   --radius-md: 0px;
   --radius-lg: 0px;
-  --px-steel-hi: #5b6d82;
+  --px-steel-hi: #647990;
   --px-steel-mid: #2b3644;
   --px-steel-dark: #18202a;
   --px-steel-deep: #0b1016;
-  --px-phosphor-bg: #09171a;
-  --px-phosphor-grid: rgba(52, 211, 153, 0.08);
+  --px-phosphor-bg: #081519;
+  --px-phosphor-grid: rgba(52, 211, 153, 0.045);
   --px-emerald: #22c55e;
   --px-emerald-hi: #4ade80;
   --px-amber: #f59e0b;
   --px-amber-hi: #fbbf24;
-  -webkit-font-smoothing: none;
-  text-rendering: geometricPrecision;
+  text-rendering: optimizeLegibility;
 }
 
 body[data-theme='pixel'] * {
@@ -1544,7 +1544,7 @@ body[data-theme='pixel'] * {
   border-radius: 0 !important;
 }
 
-/* Subtle CRT scanline sheen across UI layer in Pixel mode */
+/* Subtle CRT scanline sheen across UI layer in Pixel mode (light enough to keep text crisp) */
 body[data-theme='pixel'] #ui-layer::before {
   content: '';
   position: fixed;
@@ -1554,8 +1554,8 @@ body[data-theme='pixel'] #ui-layer::before {
     to bottom,
     rgba(0, 0, 0, 0) 0px,
     rgba(0, 0, 0, 0) 2px,
-    rgba(0, 0, 0, 0.09) 2px,
-    rgba(0, 0, 0, 0.09) 4px
+    rgba(0, 0, 0, 0.045) 2px,
+    rgba(0, 0, 0, 0.045) 4px
   );
   z-index: 1;
 }
@@ -1569,25 +1569,25 @@ body[data-theme='pixel'] .hangar-shell {
 
 /* ---------- DOCKED RIVETED GUNMETAL TOP BAR ---------- */
 body[data-theme='pixel'] .topbar {
-  padding: 6px 12px;
+  padding: 7px 14px;
   background: linear-gradient(180deg, #344252 0%, #242e3b 52%, #1b232e 100%);
   border-bottom: 3px solid #090d13;
   box-shadow:
     inset 0 2px 0 #5f738a,
     inset 0 -2px 0 #121821,
     0 4px 0 rgba(5, 8, 12, 0.8);
-  gap: 8px;
+  gap: 10px;
   flex-wrap: nowrap;
 }
 
 body[data-theme='pixel'] .brand-lockup {
-  gap: 8px;
+  gap: 9px;
   flex-shrink: 0;
 }
 
 body[data-theme='pixel'] .brand-emblem {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   background: var(--px-steel-deep);
   border: 2px solid var(--px-steel-hi);
   box-shadow: inset 2px 2px 0 #05080c, 2px 2px 0 #05080c;
@@ -1596,9 +1596,9 @@ body[data-theme='pixel'] .brand-emblem {
 
 body[data-theme='pixel'] .brand-title {
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   letter-spacing: 0.04em;
-  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 48%, #7c8ea3 54%, #bae6fd 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #dbeafe 50%, #93c5fd 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -1608,17 +1608,17 @@ body[data-theme='pixel'] .brand-title {
 }
 
 body[data-theme='pixel'] .brand-sub {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.56rem;
-  letter-spacing: 0.05em;
-  color: var(--px-emerald-hi);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
   margin-top: 2px;
   white-space: nowrap;
 }
 
 body[data-theme='pixel'] .style-switcher {
   background: var(--px-steel-deep);
-  border: 2px solid #48586b;
+  border: 2px solid #4f6378;
   padding: 2px;
   gap: 3px;
   box-shadow: inset 2px 2px 0 #05080c;
@@ -1626,20 +1626,21 @@ body[data-theme='pixel'] .style-switcher {
 }
 
 body[data-theme='pixel'] .style-pill {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
   font-weight: 700;
-  padding: 5px 8px;
+  letter-spacing: 0.06em;
+  padding: 5px 10px;
   white-space: nowrap;
   background: #1d2633;
-  color: #94a3b8;
-  border: 2px solid #354354;
-  box-shadow: inset 1px 1px 0 #4d5f75, inset -1px -1px 0 #0c1118;
+  color: #cbd5e1;
+  border: 2px solid #3c4d61;
+  box-shadow: inset 1px 1px 0 #53677d, inset -1px -1px 0 #0c1118;
 }
 
 body[data-theme='pixel'] .style-pill.active {
-  background: linear-gradient(180deg, #4a3412 0%, #2a1d0a 100%);
-  color: #fde68a;
+  background: linear-gradient(180deg, #523914 0%, #2e200b 100%);
+  color: #fef08a;
   border: 2px solid var(--px-amber-hi);
   box-shadow:
     inset 1px 1px 0 #fef08a,
@@ -1653,38 +1654,43 @@ body[data-theme='pixel'] .topbar-stats {
 }
 
 body[data-theme='pixel'] .stat-chip {
-  height: 30px;
-  padding: 0 7px;
+  height: 32px;
+  padding: 0 9px;
   background: var(--px-phosphor-bg);
-  border: 2px solid #475769;
+  border: 2px solid #4c6075;
   box-shadow: inset 2px 2px 0 #050c0e, 0 2px 0 #070a0f;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f1f5f9;
   white-space: nowrap;
 }
 
 body[data-theme='pixel'] .stat-chip.gamepad-chip {
   border-color: var(--px-emerald);
   background: #0a2016;
-  color: #86efac;
+  color: #a7f3d0;
 }
 
 body[data-theme='pixel'] .icon-btn {
-  height: 30px;
-  padding: 0 7px;
-  background: #1a232e;
-  border: 2px solid #47586c;
-  box-shadow: inset 1px 1px 0 #5b6d82, inset -1px -1px 0 #0c1118, 0 2px 0 #06090e;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
-  color: #cbd5e1;
+  height: 32px;
+  padding: 0 9px;
+  background: #1c2633;
+  border: 2px solid #506378;
+  box-shadow: inset 1px 1px 0 #667b92, inset -1px -1px 0 #0c1118, 0 2px 0 #06090e;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #e2e8f0;
   white-space: nowrap;
 }
 
 body[data-theme='pixel'] .icon-btn.active {
-  background: #0c221a;
-  border-color: var(--px-emerald);
-  color: #86efac;
+  background: #0c261d;
+  border-color: var(--px-emerald-hi);
+  color: #a7f3d0;
   box-shadow: inset 1px 1px 0 #4ade80, inset -1px -1px 0 #064e3b, 0 2px 0 #06090e;
 }
 
@@ -1694,7 +1700,7 @@ body[data-theme='pixel'] .hangar-main {
 
 /* ---------- BOTTOM-LEFT SHIP SPECIFICATION PANEL ---------- */
 body[data-theme='pixel'] .viewport-caption {
-  max-width: 390px;
+  max-width: 400px;
   padding: 0;
   background: linear-gradient(180deg, #2d3846 0%, #1d2530 100%);
   border: 2px solid #5c6f84;
@@ -1713,10 +1719,10 @@ body[data-theme='pixel'] .spec-header {
   background: #171f29;
   border-bottom: 2px solid #495a6e;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.66rem;
+  font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #e2e8f0;
+  color: #f1f5f9;
 }
 
 body[data-theme='pixel'] .viewport-caption-tag {
@@ -1725,16 +1731,16 @@ body[data-theme='pixel'] .viewport-caption-tag {
 
 body[data-theme='pixel'] .viewport-caption-name {
   margin: 8px 10px 0;
-  padding: 8px 10px 4px;
+  padding: 9px 10px 4px;
   background:
     repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
     repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
     var(--px-phosphor-bg);
-  border: 2px solid #2b4447;
+  border: 2px solid #2e4a4e;
   border-bottom: none;
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.78rem;
-  color: var(--px-amber-hi);
+  font-size: 0.82rem;
+  color: #fde68a;
   text-shadow: 2px 2px 0 #040a0c;
 }
 
@@ -1748,8 +1754,8 @@ body[data-theme='pixel'] .spec-bars {
     repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
     repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
     var(--px-phosphor-bg);
-  border-left: 2px solid #2b4447;
-  border-right: 2px solid #2b4447;
+  border-left: 2px solid #2e4a4e;
+  border-right: 2px solid #2e4a4e;
 }
 
 body[data-theme='pixel'] .spec-bar-row {
@@ -1760,9 +1766,11 @@ body[data-theme='pixel'] .spec-bar-row {
 
 body[data-theme='pixel'] .spec-lbl {
   width: 68px;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
-  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #cbd5e1;
 }
 
 body[data-theme='pixel'] .spec-segs {
@@ -1771,10 +1779,10 @@ body[data-theme='pixel'] .spec-segs {
 }
 
 body[data-theme='pixel'] .spec-seg {
-  width: 14px;
-  height: 8px;
+  width: 15px;
+  height: 9px;
   background: #102427;
-  border: 1px solid #294549;
+  border: 1px solid #2f4f54;
 }
 
 body[data-theme='pixel'] .spec-seg.filled {
@@ -1785,42 +1793,45 @@ body[data-theme='pixel'] .spec-seg.filled {
 
 body[data-theme='pixel'] .viewport-caption-meta {
   margin: 0 10px;
-  padding: 4px 10px 6px;
+  padding: 5px 10px 7px;
   background: var(--px-phosphor-bg);
-  border-left: 2px solid #2b4447;
-  border-right: 2px solid #2b4447;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
+  border-left: 2px solid #2e4a4e;
+  border-right: 2px solid #2e4a4e;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
   color: #86efac;
 }
 
 body[data-theme='pixel'] .controls-hint-row {
   margin: 0 10px 10px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   background: #071214;
-  border: 2px solid #2b4447;
+  border: 2px solid #2e4a4e;
   border-top: 1px solid #1d363a;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
-  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: #e2e8f0;
+  gap: 9px;
 }
 
 body[data-theme='pixel'] .keycap {
   background: #1d2938;
-  border: 1px solid var(--px-amber);
-  color: var(--px-amber-hi);
-  padding: 1px 5px;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.58rem;
+  border: 1px solid var(--px-amber-hi);
+  color: #fef08a;
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 /* ---------- RIGHT-SIDE TACTICAL COMMAND DECK ---------- */
 body[data-theme='pixel'] .command-panel {
-  width: 472px;
+  width: 492px;
   background: linear-gradient(180deg, #323f4f 0%, #212a36 100%);
-  border: 3px solid #596b80;
+  border: 3px solid #5c7086;
   box-shadow:
-    inset 2px 2px 0 #70849c,
+    inset 2px 2px 0 #7488a0,
     inset -2px -2px 0 #0d121a,
     0 6px 0 #06090f;
 }
@@ -1833,21 +1844,26 @@ body[data-theme='pixel'] .panel-tabs {
 }
 
 body[data-theme='pixel'] .tab-btn {
-  padding: 8px 4px;
-  background: #232d3b;
-  border: 2px solid #48586c;
+  padding: 9px 4px;
+  background: #232e3d;
+  border: 2px solid #4e6075;
   border-bottom: none;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.64rem;
+  font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #94a3b8;
-  box-shadow: inset 1px 1px 0 #5b6d82;
+  color: #cbd5e1;
+  box-shadow: inset 1px 1px 0 #62758c;
+}
+
+body[data-theme='pixel'] .tab-btn:hover {
+  color: #ffffff;
+  background: #2c3a4c;
 }
 
 body[data-theme='pixel'] .tab-btn.active {
-  background: #302614;
-  color: #fde68a;
+  background: #362914;
+  color: #fef08a;
   border-color: var(--px-amber-hi);
   box-shadow: inset 0 2px 0 #fef08a, 0 0 10px rgba(245, 158, 11, 0.35);
 }
@@ -1864,12 +1880,12 @@ body[data-theme='pixel'] .deck-header-bar {
 body[data-theme='pixel'] .deck-title-pill {
   padding: 3px 14px;
   background: #0d141c;
-  border: 2px solid #4c5f74;
+  border: 2px solid #52677e;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  color: #e2e8f0;
+  letter-spacing: 0.1em;
+  color: #f8fafc;
   box-shadow: inset 1px 1px 0 #05080c;
 }
 
@@ -1905,20 +1921,20 @@ body[data-theme='pixel'] .panel-body {
   margin: 8px;
   padding: 10px;
   background:
-    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
-    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 12px),
     var(--px-phosphor-bg);
-  border: 2px solid #2b4447;
+  border: 2px solid #2e4a4e;
   box-shadow: inset 3px 3px 0 #040b0d;
-  gap: 9px;
+  gap: 10px;
 }
 
 /* ---------- UPGRADE ITEMS (SATURN TACTICAL) ---------- */
 body[data-theme='pixel'] .upgrade-item {
-  padding: 9px 10px;
-  background: rgba(11, 27, 30, 0.92);
-  border: 2px solid #355256;
-  box-shadow: inset 1px 1px 0 #4a6f75, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
+  padding: 10px 11px;
+  background: rgba(11, 25, 29, 0.96);
+  border: 2px solid #3c5d62;
+  box-shadow: inset 1px 1px 0 #50787e, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
   gap: 8px;
 }
 
@@ -1926,12 +1942,12 @@ body[data-theme='pixel'] .upgrade-icon-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
   background: linear-gradient(180deg, #1f2b38 0%, #101822 100%);
-  border: 2px solid #53667c;
-  box-shadow: inset 1px 1px 0 #6e839b, inset -1px -1px 0 #080c12;
+  border: 2px solid #586d85;
+  box-shadow: inset 1px 1px 0 #7388a1, inset -1px -1px 0 #080c12;
   padding: 4px;
 }
 
@@ -1943,27 +1959,30 @@ body[data-theme='pixel'] .upgrade-icon-box svg {
 
 body[data-theme='pixel'] .upgrade-name {
   font-family: 'Silkscreen', monospace;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #f1f5f9;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
 }
 
 body[data-theme='pixel'] .upgrade-stat {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.64rem;
-  color: var(--px-emerald-hi);
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  margin-top: 2px;
 }
 
 body[data-theme='pixel'] .upgrade-item[data-tone='amber'] .upgrade-stat {
-  color: var(--px-amber-hi);
+  color: #fde047;
 }
 
 body[data-theme='pixel'] .upgrade-desc {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.58rem;
-  line-height: 1.35;
-  color: #8ba3ae;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: #cbd5e1;
+  margin-top: 2px;
 }
 
 body[data-theme='pixel'] .level-bars {
@@ -1973,7 +1992,7 @@ body[data-theme='pixel'] .level-bars {
 body[data-theme='pixel'] .level-seg {
   height: 10px;
   background: #0d1f23;
-  border: 1px solid #2b4a4e;
+  border: 1px solid #305358;
 }
 
 body[data-theme='pixel'] .upgrade-item[data-tone='emerald'] .level-seg.filled {
@@ -1989,10 +2008,10 @@ body[data-theme='pixel'] .upgrade-item[data-tone='amber'] .level-seg.filled {
 }
 
 body[data-theme='pixel'] .upgrade-buy-btn {
-  min-width: 96px;
+  min-width: 98px;
   padding: 8px 10px;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 700;
   background: linear-gradient(180deg, #1b4d32 0%, #113221 100%);
   border: 2px solid #4ade80;
@@ -2017,46 +2036,73 @@ body[data-theme='pixel'] .upgrade-buy-btn.maxed {
 /* ---------- MISSIONS & SHIPYARD CARDS (SATURN TACTICAL) ---------- */
 body[data-theme='pixel'] .stage-card,
 body[data-theme='pixel'] .ship-card {
-  background: rgba(11, 27, 30, 0.92);
-  border: 2px solid #355256;
-  box-shadow: inset 1px 1px 0 #4a6f75, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
-  padding: 10px;
+  background: rgba(10, 24, 28, 0.96);
+  border: 2px solid #3c5d62;
+  box-shadow: inset 1px 1px 0 #50787e, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
+  padding: 11px 12px;
+}
+
+body[data-theme='pixel'] .stage-card.locked {
+  opacity: 0.78;
+  border-color: #364954;
 }
 
 body[data-theme='pixel'] .stage-card.selected,
 body[data-theme='pixel'] .ship-card.selected {
-  background: rgba(20, 42, 42, 0.96);
+  background: rgba(18, 40, 42, 0.98);
   border-color: var(--px-amber-hi);
   box-shadow: inset 1px 1px 0 #fef08a, 0 0 10px rgba(245, 158, 11, 0.3), 0 3px 0 #050c0e;
 }
 
 body[data-theme='pixel'] .stage-code {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.64rem;
-  color: var(--px-emerald-hi);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #6ee7b7;
 }
 
 body[data-theme='pixel'] .stage-name,
 body[data-theme='pixel'] .ship-name {
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.72rem;
-  color: #f8fafc;
-  margin: 4px 0;
-  line-height: 1.35;
+  font-size: 0.78rem;
+  color: #ffffff;
+  margin: 5px 0 4px;
+  line-height: 1.4;
+  text-shadow: 1px 1px 0 #04090c;
 }
 
-body[data-theme='pixel'] .stage-desc,
+body[data-theme='pixel'] .stage-desc {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  line-height: 1.42;
+  color: #dbeafe;
+  margin-top: 4px;
+}
+
 body[data-theme='pixel'] .boss-tag,
 body[data-theme='pixel'] .ship-role,
 body[data-theme='pixel'] .medal-legend-item {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  color: #cbd5e1;
+}
+
+body[data-theme='pixel'] .ship-role {
+  color: #7dd3fc;
+}
+
+body[data-theme='pixel'] .medal-legend-item.earned {
+  color: #fde047;
 }
 
 body[data-theme='pixel'] .medal-dot {
-  border: 1px solid #355256;
+  border: 1px solid #44676d;
   background: #081517;
-  font-family: 'Silkscreen', monospace;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: #94a3b8;
 }
 
 body[data-theme='pixel'] .medal-dot.earned {
@@ -2066,36 +2112,50 @@ body[data-theme='pixel'] .medal-dot.earned {
 }
 
 body[data-theme='pixel'] .diff-btn {
-  background: #18232d;
-  border: 2px solid #425669;
+  background: #1a2632;
+  border: 2px solid #4a6075;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.66rem;
-  box-shadow: inset 1px 1px 0 #586e85, 0 2px 0 #060a0f;
+  font-size: 0.7rem;
+  color: #e2e8f0;
+  box-shadow: inset 1px 1px 0 #627a92, 0 2px 0 #060a0f;
+}
+
+body[data-theme='pixel'] .diff-btn .diff-mult {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: #fde047;
 }
 
 body[data-theme='pixel'] .diff-btn.selected {
-  background: #33240d;
+  background: #38270d;
   border-color: var(--px-amber-hi);
-  color: #fde68a;
+  color: #fef08a;
 }
 
 body[data-theme='pixel'] .ship-stat-box,
 body[data-theme='pixel'] .medal-legend {
   background: #071316;
-  border: 1px solid #2b494e;
+  border: 1px solid #305257;
 }
 
-body[data-theme='pixel'] .ship-stat-lbl,
+body[data-theme='pixel'] .ship-stat-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: #94a3b8;
+}
+
 body[data-theme='pixel'] .ship-stat-val {
-  font-family: 'Silkscreen', monospace;
+  font-family: var(--font-mono);
+  font-size: 0.94rem;
+  color: #f8fafc;
 }
 
 body[data-theme='pixel'] .ship-action-btn {
   font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
+  font-size: 0.68rem;
   border: 2px solid #4ade80;
   background: #143826;
-  color: #bbf7d0;
+  color: #dcfce7;
   box-shadow: 0 2px 0 #06140d;
 }
 
@@ -2127,7 +2187,7 @@ body[data-theme='pixel'] .launch-btn {
   outline: 2px solid #f59e0b;
   outline-offset: -2px;
   box-shadow: 0 4px 0 #070a0f, 0 0 16px rgba(245, 158, 11, 0.35);
-  color: #fde68a;
+  color: #fef08a;
 }
 
 body[data-theme='pixel'] .launch-btn:hover:not(:disabled) {
@@ -2137,53 +2197,57 @@ body[data-theme='pixel'] .launch-btn:hover:not(:disabled) {
 
 body[data-theme='pixel'] .launch-main {
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   letter-spacing: 0.04em;
-  color: #fde68a;
+  color: #fef08a;
   text-shadow: 2px 2px 0 #000000;
 }
 
 body[data-theme='pixel'] .launch-sub {
   display: block;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
-  letter-spacing: 0.14em;
-  color: #4ade80;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #6ee7b7;
 }
 
 /* ---------- IN-FLIGHT SATURN TACTICAL HUD ---------- */
 body[data-theme='pixel'] .hud-panel,
 body[data-theme='pixel'] .boss-hud {
   background:
-    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
-    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
-    rgba(9, 23, 26, 0.92);
-  border: 2px solid #596c82;
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(90deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
+    rgba(8, 21, 25, 0.94);
+  border: 2px solid #5c7086;
   box-shadow:
-    inset 1px 1px 0 #70849c,
+    inset 1px 1px 0 #7488a0,
     inset -1px -1px 0 #0a1016,
     0 4px 0 #05080d;
 }
 
 body[data-theme='pixel'] .hud-score {
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.88rem;
-  color: #fde68a;
+  font-size: 0.92rem;
+  color: #fef08a;
   text-shadow: 2px 2px 0 #040a0c;
 }
 
 body[data-theme='pixel'] .hud-label,
 body[data-theme='pixel'] .hud-metric-line,
 body[data-theme='pixel'] .boss-hud-name {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.68rem;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #f1f5f9;
 }
 
 body[data-theme='pixel'] .hull-bar-track,
 body[data-theme='pixel'] .boss-hp-track,
 body[data-theme='pixel'] .stage-progress-track {
   background: #071214;
-  border: 2px solid #355256;
+  border: 2px solid #38585d;
   height: 12px;
   padding: 1px;
 }
@@ -2230,8 +2294,8 @@ body[data-theme='pixel'] .boss-hp-fill {
 
 body[data-theme='pixel'] .powerup-btn {
   background: linear-gradient(180deg, #24303e 0%, #141c26 100%);
-  border: 2px solid #5a6e85;
-  box-shadow: inset 1px 1px 0 #7489a1, inset -1px -1px 0 #0a0f16, 0 4px 0 #05080d;
+  border: 2px solid #5e738b;
+  box-shadow: inset 1px 1px 0 #788ea6, inset -1px -1px 0 #0a0f16, 0 4px 0 #05080d;
 }
 
 body[data-theme='pixel'] .powerup-btn svg {
@@ -2248,39 +2312,43 @@ body[data-theme='pixel'] .powerup-btn.active-ability {
 body[data-theme='pixel'] .powerup-key,
 body[data-theme='pixel'] .powerup-count,
 body[data-theme='pixel'] .powerup-label {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f1f5f9;
 }
 
 /* ---------- PAUSE & DEBRIEF MODALS (SATURN TACTICAL) ---------- */
 body[data-theme='pixel'] .modal-backdrop {
-  background: rgba(4, 9, 14, 0.78);
+  background: rgba(4, 9, 14, 0.8);
 }
 
 body[data-theme='pixel'] .modal-card {
   background: linear-gradient(180deg, #2d3947 0%, #1b242f 100%);
-  border: 3px solid #60748a;
+  border: 3px solid #637890;
   box-shadow:
-    inset 2px 2px 0 #7a90a8,
+    inset 2px 2px 0 #7d93ac,
     inset -2px -2px 0 #0c1118,
     0 8px 0 #05080d;
   padding: 20px;
 }
 
 body[data-theme='pixel'] .modal-kicker {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.68rem;
-  color: var(--px-emerald-hi);
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #6ee7b7;
 }
 
 body[data-theme='pixel'] .modal-kicker.fail {
-  color: #f87171;
+  color: #fca5a5;
 }
 
 body[data-theme='pixel'] .modal-title {
   font-family: 'Press Start 2P', monospace;
   font-size: 1.08rem;
-  color: #fde68a;
+  color: #fef08a;
   text-shadow: 3px 3px 0 #06090f;
   margin-top: 6px;
 }
@@ -2289,36 +2357,39 @@ body[data-theme='pixel'] .pause-row,
 body[data-theme='pixel'] .debrief-stat,
 body[data-theme='pixel'] .debrief-medal {
   background:
-    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(0deg, var(--px-phosphor-grid) 0 1px, transparent 1px 10px),
     var(--px-phosphor-bg);
-  border: 2px solid #355256;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.72rem;
+  border: 2px solid #3c5d62;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  color: #f1f5f9;
 }
 
 body[data-theme='pixel'] .debrief-stat-lbl {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: #cbd5e1;
 }
 
 body[data-theme='pixel'] .debrief-stat-val {
   font-family: 'Press Start 2P', monospace;
-  font-size: 0.84rem;
-  margin-top: 4px;
+  font-size: 0.86rem;
+  margin-top: 5px;
 }
 
 body[data-theme='pixel'] .debrief-medal.earned {
   border-color: var(--px-amber-hi);
   background: #2b200c;
-  color: #fde68a;
+  color: #fef08a;
 }
 
 body[data-theme='pixel'] .btn-secondary {
   background: linear-gradient(180deg, #2b3847 0%, #1a232e 100%);
-  border: 2px solid #5e7288;
-  box-shadow: inset 1px 1px 0 #7b90a8, inset -1px -1px 0 #0b1017, 0 3px 0 #06090f;
+  border: 2px solid #637890;
+  box-shadow: inset 1px 1px 0 #7f95ad, inset -1px -1px 0 #0b1017, 0 3px 0 #06090f;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.72rem;
+  font-size: 0.74rem;
+  color: #f8fafc;
 }
 
 body[data-theme='pixel'] .btn-primary {
@@ -2326,15 +2397,15 @@ body[data-theme='pixel'] .btn-primary {
   border: 2px solid #fef08a;
   box-shadow: inset 1px 1px 0 #fef9c3, inset -1px -1px 0 #78350f, 0 3px 0 #06090f;
   font-family: 'Silkscreen', monospace;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   color: #ffffff;
   text-shadow: 1px 1px 0 #451a03;
 }
 
 body[data-theme='pixel'] .modal-pad-hint {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
-  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: #cbd5e1;
 }
 
 body[data-theme='pixel'] .world-callout,
@@ -2344,14 +2415,15 @@ body[data-theme='pixel'] .boss-warning-sub {
   text-shadow: 2px 2px 0 #000000;
 }
 
+/* ---------- ENDLESS & PILOT CARDS (SATURN TACTICAL HIGH-CONTRAST) ---------- */
 body[data-theme='pixel'] .stage-card.endless-card {
-  background: rgba(24, 15, 42, 0.94);
+  background: rgba(24, 15, 44, 0.96);
   border-color: #a855f7;
   box-shadow: inset 1px 1px 0 #d8b4fe, inset -1px -1px 0 #140a24, 0 3px 0 #07040e;
 }
 
 body[data-theme='pixel'] .stage-card.endless-card.selected {
-  background: rgba(44, 22, 74, 0.96);
+  background: rgba(44, 22, 74, 0.98);
   border-color: var(--px-amber-hi);
   box-shadow: inset 1px 1px 0 #fef08a, 0 0 10px rgba(245, 158, 11, 0.35), 0 3px 0 #07040e;
 }
@@ -2360,70 +2432,86 @@ body[data-theme='pixel'] .stage-card.endless-card .stage-code {
   color: #e9d5ff;
 }
 
+body[data-theme='pixel'] .endless-stat-tag {
+  color: #f3e8ff;
+}
+
 body[data-theme='pixel'] .endless-board,
 body[data-theme='pixel'] .cards-summary {
   background: #071316;
-  border: 2px solid #4c3b6e;
+  border: 2px solid #55427c;
   box-shadow: inset 1px 1px 0 #151026;
 }
 
 body[data-theme='pixel'] .cards-summary {
-  border-color: #6b5324;
+  border-color: #85662b;
 }
 
 body[data-theme='pixel'] .endless-board-head,
 body[data-theme='pixel'] .cards-summary-title {
   font-family: 'Silkscreen', monospace;
-  font-size: 0.64rem;
+  font-size: 0.72rem;
 }
 
 body[data-theme='pixel'] .endless-row {
   background: #0d1d22;
-  border: 1px solid #2b4447;
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.62rem;
+  border: 1px solid #345357;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: #f1f5f9;
+}
+
+body[data-theme='pixel'] .endless-ship {
+  font-size: 0.8rem;
+  color: #cbd5e1;
 }
 
 body[data-theme='pixel'] .endless-empty,
 body[data-theme='pixel'] .cards-summary-sub {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.56rem;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #cbd5e1;
 }
 
 body[data-theme='pixel'] .card-item {
-  background: rgba(11, 27, 30, 0.94);
-  border: 2px solid #355256;
+  background: rgba(10, 24, 28, 0.96);
+  border: 2px solid #3c5d62;
   border-left: 4px solid var(--card-accent, var(--px-amber-hi));
-  box-shadow: inset 1px 1px 0 #4a6f75, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
-  padding: 9px 10px;
+  box-shadow: inset 1px 1px 0 #50787e, inset -1px -1px 0 #061012, 0 3px 0 #050c0e;
+  padding: 10px 11px;
 }
 
 body[data-theme='pixel'] .card-item.locked {
-  border-left-color: #475569;
+  opacity: 0.78;
+  border-left-color: #64748b;
 }
 
 body[data-theme='pixel'] .card-rarity,
 body[data-theme='pixel'] .card-bonus-pill {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.56rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 body[data-theme='pixel'] .card-name {
   font-family: 'Silkscreen', monospace;
-  font-size: 0.72rem;
-  color: #f8fafc;
+  font-size: 0.78rem;
+  color: #ffffff;
 }
 
 body[data-theme='pixel'] .card-desc {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.56rem;
-  line-height: 1.4;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: #dbeafe;
 }
 
 body[data-theme='pixel'] .debrief-card-note,
 body[data-theme='pixel'] .debrief-unlock-note {
-  font-family: 'Silkscreen', monospace;
-  font-size: 0.66rem;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
   border-width: 2px;
 }
 
