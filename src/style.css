@@ -2521,6 +2521,87 @@ body[data-theme='pixel'] .pad-focus {
   box-shadow: 0 0 0 5px rgba(251, 191, 36, 0.35), 0 0 18px rgba(245, 158, 11, 0.55) !important;
 }
 
+/* ---------- REAL-TIME FPS COUNTER BADGE ---------- */
+.fps-badge {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 40;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(9, 16, 30, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font-family: var(--font-hud);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: #4ade80;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  transition: right 0.2s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.fps-badge.hangar-offset {
+  right: 478px;
+}
+
+.fps-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.fps-badge.fps-good {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.38);
+}
+
+.fps-badge.fps-warn {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.fps-badge.fps-low {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.52);
+}
+
+body[data-theme='pixel'] .fps-badge {
+  padding: 4px 9px;
+  background: var(--px-phosphor-bg);
+  border: 2px solid #4c6075;
+  box-shadow: inset 1px 1px 0 #050c0e, 0 3px 0 #05080d;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+}
+
+body[data-theme='pixel'] .fps-badge.hangar-offset {
+  right: 526px;
+}
+
+body[data-theme='pixel'] .fps-badge.fps-good {
+  border-color: var(--px-emerald);
+  color: #6ee7b7;
+}
+
+body[data-theme='pixel'] .fps-badge.fps-warn {
+  border-color: var(--px-amber-hi);
+  color: #fde047;
+}
+
+body[data-theme='pixel'] .fps-badge.fps-low {
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
 @media (max-width: 1120px) {
   body[data-theme='pixel'] .topbar,
   body[data-theme='pixel'] .topbar-stats {
@@ -2550,5 +2631,11 @@ body[data-theme='pixel'] .pad-focus {
   }
   body[data-theme='pixel'] .command-panel {
     width: 100%;
+  }
+  .fps-badge.hangar-offset,
+  body[data-theme='pixel'] .fps-badge.hangar-offset {
+    right: 12px;
+    top: 66px;
+    bottom: auto;
   }
 }

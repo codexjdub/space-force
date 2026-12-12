@@ -81,6 +81,7 @@ export class SpaceForceUI {
   private gamepadName = '';
   private padFocusKey: string | null = null;
   private padNavActive = false;
+  private readonly fpsBadge: HTMLDivElement;
 
   constructor(
     uiRoot: HTMLElement,
@@ -94,6 +95,13 @@ export class SpaceForceUI {
     this.save = save;
     this.audio = audio;
     this.canvas = canvas;
+
+    this.fpsBadge = document.createElement('div');
+    this.fpsBadge.id = 'fps-badge';
+    this.fpsBadge.className = 'fps-badge fps-good';
+    this.fpsBadge.innerHTML = `<span class="fps-dot"></span><span class="fps-val">-- FPS</span>`;
+    (this.uiRoot.parentElement ?? this.fxLayer).appendChild(this.fpsBadge);
+    this.startFpsLoop();
 
     this.audio.setSettings(save.soundEnabled, save.musicEnabled);
 
@@ -127,6 +135,35 @@ export class SpaceForceUI {
     });
 
     this.render();
+  }
+
+  private startFpsLoop(): void {
+    let frames = 0;
+    let lastSample = performance.now();
+    const valEl = this.fpsBadge.querySelector<HTMLElement>('.fps-val');
+
+    const tick = (now: number) => {
+      frames++;
+      const elapsed = now - lastSample;
+      if (elapsed >= 350) {
+        if (this.save.showFps) {
+          const fps = Math.max(1, Math.round((frames * 1000) / elapsed));
+          if (valEl) valEl.textContent = `${fps} FPS`;
+          this.fpsBadge.classList.toggle('fps-good', fps >= 55);
+          this.fpsBadge.classList.toggle('fps-warn', fps >= 30 && fps < 55);
+          this.fpsBadge.classList.toggle('fps-low', fps < 30);
+        }
+        frames = 0;
+        lastSample = now;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  private syncFpsBadge(): void {
+    this.fpsBadge.style.display = this.save.showFps ? '' : 'none';
+    this.fpsBadge.classList.toggle('hangar-offset', this.screen === 'hangar');
   }
 
   private buildEngineCallbacks(): EngineCallbacks {
@@ -223,6 +260,7 @@ export class SpaceForceUI {
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-control-toggle')]);
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-sfx-toggle')]);
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-music-toggle')]);
+      pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-fps-toggle')]);
       pushRow([
         this.uiRoot.querySelector<HTMLElement>('#pause-abort'),
         this.uiRoot.querySelector<HTMLElement>('#pause-resume'),
@@ -532,6 +570,7 @@ export class SpaceForceUI {
     } else if (this.screen === 'debrief') {
       this.renderDebrief();
     }
+    this.syncFpsBadge();
     if (this.gamepadConnected && this.padNavActive) {
       this.applyPadFocus(false);
     }
@@ -1259,6 +1298,13 @@ export class SpaceForceUI {
           </button>
         </div>
 
+        <div class="pause-row">
+          <span>FPS Counter</span>
+          <button class="icon-btn ${this.save.showFps ? 'active' : ''}" id="pause-fps-toggle">
+            ${this.save.showFps ? 'VISIBLE' : 'HIDDEN'}
+          </button>
+        </div>
+
         <div class="modal-actions">
           <button class="btn-secondary" id="pause-abort">ABORT TO HANGAR</button>
           <button class="btn-primary" id="pause-resume">RESUME SORTIE</button>
@@ -1290,6 +1336,12 @@ export class SpaceForceUI {
       this.save.musicEnabled = !this.save.musicEnabled;
       this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled);
       persistSave(this.save);
+      this.render();
+    });
+    modal.querySelector('#pause-fps-toggle')?.addEventListener('click', () => {
+      this.save.showFps = !this.save.showFps;
+      persistSave(this.save);
+      this.syncFpsBadge();
       this.render();
     });
   }

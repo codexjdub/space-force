@@ -116,6 +116,7 @@ export interface SaveData {
   stageMedals: Record<number, Record<DifficultyId, StageMedals>>;
   soundEnabled: boolean;
   musicEnabled: boolean;
+  showFps: boolean;
   controlMode: ControlMode;
   visualStyle: VisualStyle;
 }

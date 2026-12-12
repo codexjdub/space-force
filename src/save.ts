@@ -61,6 +61,7 @@ export function createDefaultSave(): SaveData {
     stageMedals: createDefaultStageMedals(),
     soundEnabled: true,
     musicEnabled: true,
+    showFps: true,
     controlMode: 'follow',
     visualStyle: '3d',
   };
@@ -132,6 +133,7 @@ export function loadSave(): SaveData {
       stageMedals: mergedMedals,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : true,
+      showFps: typeof parsed.showFps === 'boolean' ? parsed.showFps : true,
       controlMode: parsed.controlMode === 'drag' ? 'drag' : 'follow',
       visualStyle: parsed.visualStyle === 'pixel' ? 'pixel' : '3d',
     };
