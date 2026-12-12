@@ -21,6 +21,9 @@ export interface BossModelHandle {
   subParts: BossSubPartModel[];
   telegraphLines: THREE.Mesh[];
   beamMeshes: THREE.Mesh[];
+  specialLane: THREE.Mesh | null;
+  specialLaser: THREE.Mesh | null;
+  specialRing: THREE.Mesh | null;
 }
 
 // Cached shared geometries for frequently spawned objects
@@ -533,16 +536,33 @@ export function createBossModel(stageId: number): BossModelHandle {
   const darkSteel = makeMetallic(0x64748b, 0.38, 0.46, 0x0f172a, 0.2);
   const redArmor = makeMetallic(0xef4444, 0.3, 0.36, 0x991b1b, 0.34);
   const amberArmor = makeMetallic(0xf59e0b, 0.32, 0.42, 0x92400e, 0.3);
-  const coreGlow = makeGlow(stageId === 2 ? 0xfbbf24 : stageId === 3 ? 0xf43f5e : 0xfb923c, 2.4);
+  const coreGlow = makeGlow(
+    stageId === 2 ? 0xfbbf24 : stageId === 3 ? 0xf43f5e : stageId === 4 ? 0xf97316 : stageId === 5 ? 0x38bdf8 : stageId === 6 ? 0xc084fc : 0xfb923c,
+    2.4
+  );
+
+  const beamPalette: Record<number, { telegraph: number; outer: number; core: number }> = {
+    1: { telegraph: 0xff3b30, outer: 0xff5722, core: 0xfff7ed },
+    2: { telegraph: 0xf59e0b, outer: 0xf59e0b, core: 0xfef9c3 },
+    3: { telegraph: 0xf43f5e, outer: 0xe11d48, core: 0xffe4e6 },
+    4: { telegraph: 0xfacc15, outer: 0xf97316, core: 0xfefce8 },
+    5: { telegraph: 0x38bdf8, outer: 0x0ea5e9, core: 0xe0f2fe },
+    6: { telegraph: 0xc084fc, outer: 0x9333ea, core: 0xfaf5ff },
+  };
+  const bCol = beamPalette[stageId] ?? beamPalette[1];
+
+  let specialLane: THREE.Mesh | null = null;
+  let specialLaser: THREE.Mesh | null = null;
+  let specialRing: THREE.Mesh | null = null;
 
   const createBeamPair = (xOffset: number, zStart: number): void => {
     const len = 26;
     const telegraph = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.18, len),
+      new THREE.PlaneGeometry(0.22, len),
       new THREE.MeshBasicMaterial({
-        color: 0xff3b30,
+        color: bCol.telegraph,
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.78,
         side: THREE.DoubleSide,
       })
     );
@@ -555,7 +575,7 @@ export function createBossModel(stageId: number): BossModelHandle {
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.52, 0.64, len, 12, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xff5722,
+        color: bCol.outer,
         transparent: true,
         opacity: 0.85,
         blending: THREE.AdditiveBlending,
@@ -564,7 +584,7 @@ export function createBossModel(stageId: number): BossModelHandle {
     );
     const beamCore = new THREE.Mesh(
       new THREE.CylinderGeometry(0.22, 0.22, len, 10, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xfff7ed })
+      new THREE.MeshBasicMaterial({ color: bCol.core })
     );
     beam.add(beamCore);
     beam.rotation.x = Math.PI / 2;
@@ -786,32 +806,52 @@ export function createBossModel(stageId: number): BossModelHandle {
     }
 
     createBeamPair(0, 2.1);
+
+    // Boss 5: Aimed Frost-Lance laser sight telegraph
+    specialLaser = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.16, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    specialLaser.rotation.x = -Math.PI / 2;
+    specialLaser.position.set(0, 0.25, 11);
+    specialLaser.visible = false;
+    group.add(specialLaser);
   } else {
-    // BOSS 6: HYPERION SINGULARITY (Quantum Void Overlord — 4 Orbital Pylons!)
+    // BOSS 6: HYPERION SINGULARITY (Event Horizon Black Hole + 4 Actively Orbiting Pylons!)
     const voidMat = makeMetallic(0x6d28d9, 0.24, 0.6, 0x3b0764, 0.45);
     const quantumGlow = makeGlow(0xc084fc, 2.6);
     const goldTrim = makeGlow(0xfacc15, 2.0);
 
-    const core = new THREE.Mesh(new THREE.SphereGeometry(1.15, 14, 14), quantumGlow);
-    core.position.set(0, 0.7, 0.2);
-    group.add(core);
-    spinParts.push(core);
+    // Dark Event Horizon center orb framed by glowing accretion torus rings
+    const blackHole = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x090416 })
+    );
+    blackHole.position.set(0, 0.75, 0.2);
+    group.add(blackHole);
 
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.18, 8, 28), goldTrim);
+    const innerHalo = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.14, 8, 28), quantumGlow);
+    innerHalo.rotation.x = Math.PI / 2;
+    innerHalo.position.set(0, 0.72, 0.2);
+    group.add(innerHalo);
+    spinParts.push(innerHalo);
+
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.16, 8, 32), goldTrim);
     outerRing.rotation.x = Math.PI / 2;
     outerRing.position.set(0, 0.6, 0.2);
     group.add(outerRing);
     spinParts.push(outerRing);
 
-    const baseHull = new THREE.Mesh(new THREE.OctahedronGeometry(2.4, 0), voidMat);
-    baseHull.scale.set(1.45, 0.45, 1.15);
-    group.add(baseHull);
-
     const pylonDefs: Array<[string, number, number]> = [
-      ['pylon-fl', -3.8, 1.1],
-      ['pylon-fr', 3.8, 1.1],
-      ['pylon-rl', -4.6, -0.9],
-      ['pylon-rr', 4.6, -0.9],
+      ['pylon-0', 4.1, 0],
+      ['pylon-1', 0, 2.3],
+      ['pylon-2', -4.1, 0],
+      ['pylon-3', 0, -2.3],
     ];
     for (const [id, px, pz] of pylonDefs) {
       const pylon = new THREE.Group();
@@ -820,19 +860,66 @@ export function createBossModel(stageId: number): BossModelHandle {
 
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 1.1, 6), voidMat);
       pylon.add(body);
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), goldTrim);
-      crystal.position.y = 0.72;
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), goldTrim);
+      crystal.position.y = 0.75;
       pylon.add(crystal);
 
       group.add(pylon);
       subParts.push({ id, mesh: pylon, localOffset: offset });
     }
 
-    createBeamPair(-1.85, 1.9);
-    createBeamPair(1.85, 1.9);
+    // Tri-beam emitter (outer pair + center)
+    createBeamPair(-2.45, 1.9);
+    createBeamPair(0, 1.9);
+    createBeamPair(2.45, 1.9);
+
+    specialRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.8, 3.25, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0.7,
+        side: THREE.DoubleSide,
+      })
+    );
+    specialRing.rotation.x = -Math.PI / 2;
+    specialRing.position.set(0, 0.18, 0.2);
+    specialRing.visible = false;
+    group.add(specialRing);
   }
 
-  return { group, spinParts, subParts, telegraphLines, beamMeshes };
+  // Boss 2 Ramming Lane telegraph & Boss 4 Solar Flare pulse ring
+  if (stageId === 2) {
+    specialLane = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.2, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+      })
+    );
+    specialLane.rotation.x = -Math.PI / 2;
+    specialLane.position.set(0, 0.14, 7.6);
+    specialLane.visible = false;
+    group.add(specialLane);
+  } else if (stageId === 4) {
+    specialRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.3, 2.75, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+      })
+    );
+    specialRing.rotation.x = -Math.PI / 2;
+    specialRing.position.set(0, 0.22, 0.2);
+    specialRing.visible = false;
+    group.add(specialRing);
+  }
+
+  return { group, spinParts, subParts, telegraphLines, beamMeshes, specialLane, specialLaser, specialRing };
 }
 
 export function createStarMesh(): THREE.Mesh {

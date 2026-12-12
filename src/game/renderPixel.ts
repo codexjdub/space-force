@@ -1474,123 +1474,450 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
   private drawBoss(g: CanvasRenderingContext2D, b: CanvasBossView): void {
     const p = this.worldToBuf(b.x, b.z);
 
+    // 1. Fair special-attack ground telegraphs rendered underneath the boss hull
+    if (b.stageId === 2 && (b.specialState === 'telegraph' || b.specialState === 'active')) {
+      const blink = Math.floor(b.age * 18) % 2 === 0;
+      const laneW = 88;
+      g.fillStyle = b.specialState === 'active' ? 'rgba(245, 158, 11, 0.24)' : blink ? 'rgba(239, 68, 68, 0.24)' : 'rgba(245, 158, 11, 0.12)';
+      g.fillRect(p.x - Math.round(laneW / 2), p.y + 10, laneW, this.bh - p.y);
+      g.fillStyle = blink ? '#facc15' : '#ef4444';
+      g.fillRect(p.x - Math.round(laneW / 2), p.y + 10, 2, this.bh - p.y);
+      g.fillRect(p.x + Math.round(laneW / 2) - 2, p.y + 10, 2, this.bh - p.y);
+      // Warning chevrons pointing down the charge lane
+      for (let cy = p.y + 34; cy < this.bh - 20; cy += 36) {
+        const off = Math.round((b.age * 70) % 36);
+        const y = cy + off - 18;
+        g.strokeStyle = blink ? '#fef08a' : '#f97316';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(p.x - 14, y - 6);
+        g.lineTo(p.x, y + 6);
+        g.lineTo(p.x + 14, y - 6);
+        g.stroke();
+      }
+    } else if (b.stageId === 4 && b.specialState === 'telegraph') {
+      const r = 38 + Math.round(Math.sin(b.age * 24) * 8);
+      g.strokeStyle = '#fde047';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(p.x, p.y, r, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+      g.beginPath();
+      g.arc(p.x, p.y, r + 14, 0, Math.PI * 2);
+      g.stroke();
+    } else if (b.stageId === 5 && b.specialState === 'telegraph') {
+      const tp = this.worldToBuf(b.specialTargetX, b.specialTargetZ);
+      const dx = tp.x - p.x;
+      const dy = tp.y - (p.y + 18);
+      const len = Math.hypot(dx, dy) || 1;
+      const ex = p.x + (dx / len) * 340;
+      const ey = p.y + 18 + (dy / len) * 340;
+      const blink = Math.floor(b.age * 22) % 2 === 0;
+      g.strokeStyle = blink ? '#e0f2fe' : '#38bdf8';
+      g.lineWidth = blink ? 3 : 1;
+      g.beginPath();
+      g.moveTo(p.x, p.y + 18);
+      g.lineTo(ex, ey);
+      g.stroke();
+      g.strokeStyle = '#67e8f9';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(tp.x, tp.y, 12 + Math.round(Math.sin(b.age * 20) * 3), 0, Math.PI * 2);
+      g.stroke();
+    } else if (b.stageId === 6 && (b.specialState === 'telegraph' || b.specialState === 'active')) {
+      // Contracting gravity-vortex rings pulling toward the Singularity core
+      for (let i = 0; i < 3; i++) {
+        const prog = (b.age * (b.specialState === 'active' ? 1.8 : 1.1) + i / 3) % 1;
+        const r = Math.round(135 * (1 - prog) + 22);
+        g.strokeStyle = b.specialState === 'active' ? 'rgba(192, 132, 252, 0.65)' : 'rgba(250, 204, 21, 0.45)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(p.x, p.y, r, 0, Math.PI * 2);
+        g.stroke();
+      }
+    }
+
+    // 2. Color-matched Boss Hyper-Beams
+    const beamColors: Record<number, { glow: string; mid: string; inner: string; warn: string }> = {
+      1: { glow: 'rgba(239, 68, 68, 0.45)', mid: '#f97316', inner: '#fde047', warn: '#ef4444' },
+      2: { glow: 'rgba(245, 158, 11, 0.45)', mid: '#f59e0b', inner: '#fef08a', warn: '#fbbf24' },
+      3: { glow: 'rgba(225, 29, 72, 0.48)', mid: '#f43f5e', inner: '#fda4af', warn: '#fb7185' },
+      4: { glow: 'rgba(249, 115, 22, 0.48)', mid: '#fb923c', inner: '#fef08a', warn: '#facc15' },
+      5: { glow: 'rgba(14, 165, 233, 0.48)', mid: '#38bdf8', inner: '#bae6fd', warn: '#67e8f9' },
+      6: { glow: 'rgba(147, 51, 234, 0.5)', mid: '#c084fc', inner: '#f3e8ff', warn: '#e879f9' },
+    };
+    const bc = beamColors[b.stageId] ?? beamColors[1];
+
     for (const bxOff of b.beamOffsetsX) {
       const bp = this.worldToBuf(b.x + bxOff, b.z + 2.1);
       if (b.beamState === 'telegraph') {
         if (Math.floor(b.age * 18) % 2 === 0) {
-          g.fillStyle = '#ef4444';
+          g.fillStyle = bc.warn;
           g.fillRect(bp.x - 1, bp.y, 2, this.bh - bp.y);
-          g.fillStyle = '#fca5a5';
+          g.fillStyle = '#ffffff';
           g.fillRect(bp.x - 5, bp.y - 3, 10, 6);
         }
+        // Sweep direction hint arrow for Boss 3 (Omega Dreadnought)
+        if (b.stageId === 3) {
+          const dir = b.beamSweepDir >= 0 ? 1 : -1;
+          g.fillStyle = '#fda4af';
+          g.fillRect(bp.x + dir * 10, bp.y + 24, dir * 10, 2);
+        }
       } else if (b.beamState === 'firing') {
-        g.fillStyle = 'rgba(239, 68, 68, 0.45)';
+        g.fillStyle = bc.glow;
         g.fillRect(bp.x - 15, bp.y, 30, this.bh - bp.y);
-        g.fillStyle = '#f97316';
+        g.fillStyle = bc.mid;
         g.fillRect(bp.x - 9, bp.y, 18, this.bh - bp.y);
-        g.fillStyle = '#fde047';
+        g.fillStyle = bc.inner;
         g.fillRect(bp.x - 5, bp.y, 10, this.bh - bp.y);
         g.fillStyle = '#ffffff';
         g.fillRect(bp.x - 2, bp.y, 4, this.bh - bp.y);
       }
     }
 
-    const accentDark =
-      b.stageId === 2 || b.stageId === 4
-        ? '#92400e'
-        : b.stageId === 5
-          ? '#075985'
-          : b.stageId === 6
-            ? '#4c1d95'
-            : b.stageId === 3
-              ? '#881337'
-              : '#7f1d1d';
-    const accentMid =
-      b.stageId === 2
-        ? '#d97706'
-        : b.stageId === 4
-          ? '#f97316'
-          : b.stageId === 5
-            ? '#0ea5e9'
-            : b.stageId === 6
-              ? '#9333ea'
-              : b.stageId === 3
-                ? '#e11d48'
-                : '#dc2626';
-    const accentHi =
-      b.stageId === 2 || b.stageId === 4
-        ? '#fde047'
-        : b.stageId === 5
-          ? '#bae6fd'
-          : b.stageId === 6
-            ? '#e9d5ff'
-            : b.stageId === 3
-              ? '#fda4af'
-              : '#fca5a5';
-
-    // Wing armored bridge girders with rivets
-    g.fillStyle = '#08091a';
-    g.fillRect(p.x - 78, p.y - 11, 156, 24);
-    g.fillStyle = '#475569';
-    g.fillRect(p.x - 76, p.y - 9, 152, 20);
-    g.fillStyle = '#94a3b8';
-    g.fillRect(p.x - 74, p.y - 7, 148, 5);
-
-    if (b.stageId === 2) {
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2 + b.age * (b.phase === 2 ? 2.5 : 1.2);
-        const rx = Math.round(p.x + Math.cos(a) * 36);
-        const ry = Math.round(p.y + Math.sin(a) * 28);
-        g.fillStyle = '#08091a';
-        g.fillRect(rx - 5, ry - 5, 10, 10);
-        g.fillStyle = '#f59e0b';
-        g.fillRect(rx - 4, ry - 4, 8, 8);
-        g.fillStyle = '#fef08a';
-        g.fillRect(rx - 2, ry - 2, 4, 4);
-      }
+    // 3. Six completely unique Pixel 32-Bit Boss Hull Silhouettes
+    if (b.stageId === 1) {
+      this.drawBoss1Carrier(g, p.x, p.y, b);
+    } else if (b.stageId === 2) {
+      this.drawBoss2DrillCruiser(g, p.x, p.y, b);
+    } else if (b.stageId === 3) {
+      this.drawBoss3OmegaDreadnought(g, p.x, p.y, b);
+    } else if (b.stageId === 4) {
+      this.drawBoss4SolarisForge(g, p.x, p.y, b);
+    } else if (b.stageId === 5) {
+      this.drawBoss5BorealisLeviathan(g, p.x, p.y, b);
+    } else {
+      this.drawBoss6HyperionSingularity(g, p.x, p.y, b);
     }
 
-    // Multi-tiered shaded pixel battleship fortress
-    pxPoly(g, [[p.x - 38, p.y - 28], [p.x + 38, p.y - 28], [p.x + 42, p.y + 13], [p.x + 24, p.y + 32], [p.x - 24, p.y + 32], [p.x - 42, p.y + 13]], '#08091a');
-    pxPoly(g, [[p.x - 36, p.y - 26], [p.x + 36, p.y - 26], [p.x + 40, p.y + 12], [p.x + 22, p.y + 30], [p.x - 22, p.y + 30], [p.x - 40, p.y + 12]], '#475569');
-    pxPoly(g, [[p.x - 32, p.y - 22], [p.x + 32, p.y - 22], [p.x + 34, p.y + 10], [p.x + 18, p.y + 25], [p.x - 18, p.y + 25], [p.x - 34, p.y + 10]], '#94a3b8');
-
-    g.fillStyle = accentDark;
-    g.fillRect(p.x - 25, p.y - 17, 50, 34);
-    g.fillStyle = accentMid;
-    g.fillRect(p.x - 23, p.y - 15, 46, 28);
-    g.fillStyle = accentHi;
-    g.fillRect(p.x - 21, p.y - 15, 42, 4);
-    g.fillStyle = '#0f172a';
-    g.fillRect(p.x - 23, p.y - 2, 46, 2);
-
-    // Animated fiery reactor core using our baked explosion frame 0/1
-    const coreIdx = Math.floor(b.age * (b.phase === 2 ? 12 : 6)) % 2;
-    g.drawImage(this.explosionFrames[coreIdx], p.x - 16, p.y - 10, 32, 32);
-
+    // 4. Custom-styled Destructible Sub-Parts per Boss
     for (const sp of b.subParts) {
       const wp = this.worldToBuf(sp.x, sp.z);
       if (!sp.alive) {
         g.fillStyle = '#08091a';
-        this.fillPixelCircle(g, wp.x, wp.y, 10);
-        g.fillStyle = '#27272a';
-        this.fillPixelCircle(g, wp.x, wp.y, 7);
+        this.fillPixelCircle(g, wp.x, wp.y, 9);
+        g.fillStyle = '#1f2937';
+        this.fillPixelCircle(g, wp.x, wp.y, 6);
         continue;
       }
-      g.fillStyle = '#08091a';
-      g.fillRect(wp.x - 17, wp.y - 19, 34, 38);
-      g.fillStyle = '#64748b';
-      g.fillRect(wp.x - 15, wp.y - 17, 30, 34);
-      g.fillStyle = accentMid;
-      g.fillRect(wp.x - 12, wp.y - 14, 24, 26);
-      g.fillStyle = accentHi;
-      g.fillRect(wp.x - 10, wp.y - 13, 20, 3);
-      g.fillStyle = '#cbd5e1';
-      g.fillRect(wp.x - 8, wp.y + 15, 4, 9);
-      g.fillRect(wp.x + 4, wp.y + 15, 4, 9);
-      g.fillStyle = '#fef08a';
-      g.fillRect(wp.x - 4, wp.y - 3, 8, 6);
+
+      if (b.stageId === 2) {
+        // Conical amber/steel mining auger drills
+        g.fillStyle = '#08091a';
+        g.fillRect(wp.x - 14, wp.y - 14, 28, 22);
+        g.fillStyle = '#64748b';
+        g.fillRect(wp.x - 12, wp.y - 12, 24, 18);
+        const spinOff = Math.floor(b.age * (b.specialState !== 'idle' ? 28 : 12)) % 4;
+        pxPoly(g, [[wp.x - 11, wp.y + 6], [wp.x + 11, wp.y + 6], [wp.x, wp.y + 28]], '#08091a');
+        pxPoly(g, [[wp.x - 9, wp.y + 6], [wp.x + 9, wp.y + 6], [wp.x, wp.y + 25]], '#f59e0b');
+        g.fillStyle = '#fef08a';
+        g.fillRect(wp.x - 6, wp.y + 9 + spinOff, 12, 2);
+        g.fillRect(wp.x - 3, wp.y + 16 + Math.floor(spinOff / 2), 6, 2);
+      } else if (b.stageId === 4) {
+        // Golden solar plasma collector sails
+        pxPoly(g, [[wp.x - 14, wp.y - 22], [wp.x + 14, wp.y - 22], [wp.x + 18, wp.y + 18], [wp.x - 18, wp.y + 18]], '#08091a');
+        pxPoly(g, [[wp.x - 12, wp.y - 20], [wp.x + 12, wp.y - 20], [wp.x + 15, wp.y + 16], [wp.x - 15, wp.y + 16]], '#9a3412');
+        g.fillStyle = '#f97316';
+        g.fillRect(wp.x - 10, wp.y - 16, 20, 28);
+        g.fillStyle = '#fde047';
+        g.fillRect(wp.x - 8, wp.y - 12, 16, 4);
+        g.fillRect(wp.x - 8, wp.y - 2, 16, 4);
+        g.fillRect(wp.x - 8, wp.y + 8, 16, 4);
+      } else if (b.stageId === 5) {
+        // Hexagonal frost-crystal cryo pods
+        pxPoly(g, [[wp.x, wp.y - 18], [wp.x + 16, wp.y - 8], [wp.x + 16, wp.y + 10], [wp.x, wp.y + 22], [wp.x - 16, wp.y + 10], [wp.x - 16, wp.y - 8]], '#08091a');
+        pxPoly(g, [[wp.x, wp.y - 15], [wp.x + 13, wp.y - 6], [wp.x + 13, wp.y + 8], [wp.x, wp.y + 19], [wp.x - 13, wp.y + 8], [wp.x - 13, wp.y - 6]], '#0284c7');
+        pxPoly(g, [[wp.x, wp.y - 9], [wp.x + 8, wp.y], [wp.x, wp.y + 12], [wp.x - 8, wp.y]], '#67e8f9');
+        g.fillStyle = '#ffffff';
+        g.fillRect(wp.x - 2, wp.y - 2, 4, 5);
+      } else if (b.stageId === 6) {
+        // Orbiting diamond quantum pylons with violet energy tether to core
+        g.strokeStyle = 'rgba(192, 132, 252, 0.55)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(wp.x, wp.y);
+        g.stroke();
+        pxPoly(g, [[wp.x, wp.y - 16], [wp.x + 14, wp.y], [wp.x, wp.y + 16], [wp.x - 14, wp.y]], '#08091a');
+        pxPoly(g, [[wp.x, wp.y - 13], [wp.x + 11, wp.y], [wp.x, wp.y + 13], [wp.x - 11, wp.y]], '#7e22ce');
+        pxPoly(g, [[wp.x, wp.y - 8], [wp.x + 6, wp.y], [wp.x, wp.y + 8], [wp.x - 6, wp.y]], '#facc15');
+        g.fillStyle = '#ffffff';
+        g.fillRect(wp.x - 2, wp.y - 2, 4, 4);
+      } else if (b.stageId === 3) {
+        // Heavy twin-barrel crimson Omega gun bastions
+        g.fillStyle = '#08091a';
+        g.fillRect(wp.x - 18, wp.y - 20, 36, 40);
+        g.fillStyle = '#3f3f46';
+        g.fillRect(wp.x - 16, wp.y - 18, 32, 36);
+        g.fillStyle = '#be123c';
+        g.fillRect(wp.x - 13, wp.y - 14, 26, 26);
+        g.fillStyle = '#fda4af';
+        g.fillRect(wp.x - 11, wp.y - 13, 22, 3);
+        g.fillStyle = '#e4e4e7';
+        g.fillRect(wp.x - 9, wp.y + 16, 5, 11);
+        g.fillRect(wp.x + 4, wp.y + 16, 5, 11);
+        g.fillStyle = '#fef08a';
+        g.fillRect(wp.x - 4, wp.y - 3, 8, 6);
+      } else {
+        // Boss 1: Armored Naval Missile Pods
+        g.fillStyle = '#08091a';
+        g.fillRect(wp.x - 15, wp.y - 17, 30, 34);
+        g.fillStyle = '#64748b';
+        g.fillRect(wp.x - 13, wp.y - 15, 26, 30);
+        g.fillStyle = '#dc2626';
+        g.fillRect(wp.x - 10, wp.y - 12, 20, 22);
+        g.fillStyle = '#cbd5e1';
+        g.fillRect(wp.x - 7, wp.y + 12, 4, 8);
+        g.fillRect(wp.x + 3, wp.y + 12, 4, 8);
+        g.fillStyle = '#facc15';
+        g.fillRect(wp.x - 6, wp.y - 4, 4, 4);
+        g.fillRect(wp.x + 2, wp.y - 4, 4, 4);
+      }
     }
+  }
+
+  private drawBoss1Carrier(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Wide Twin-Deck Naval Assault Carrier with runway stripes & drone launch bays
+    g.fillStyle = '#08091a';
+    g.fillRect(cx - 78, cy - 18, 156, 40);
+    g.fillStyle = '#334155';
+    g.fillRect(cx - 76, cy - 16, 152, 36);
+    // Left & right armored flight runways
+    for (const side of [-1, 1]) {
+      const rx = side < 0 ? cx - 64 : cx + 30;
+      g.fillStyle = '#1e293b';
+      g.fillRect(rx, cy - 14, 34, 34);
+      g.fillStyle = '#94a3b8';
+      g.fillRect(rx + 2, cy - 12, 30, 3);
+      // Animated amber runway launch chevrons
+      const pulse = Math.floor(b.age * 8) % 3;
+      for (let i = 0; i < 3; i++) {
+        g.fillStyle = i === pulse ? '#fde047' : '#b45309';
+        g.fillRect(rx + 12, cy - 5 + i * 8, 10, 3);
+      }
+      // Open hangar bay glow during drone launch
+      g.fillStyle = b.specialState === 'active' ? '#38bdf8' : '#0f172a';
+      g.fillRect(rx + 8, cy + 16, 18, 5);
+    }
+    // Central raised crimson command bridge & prow
+    pxPoly(g, [[cx - 28, cy - 28], [cx + 28, cy - 28], [cx + 24, cy + 32], [cx - 24, cy + 32]], '#08091a');
+    pxPoly(g, [[cx - 26, cy - 26], [cx + 26, cy - 26], [cx + 22, cy + 30], [cx - 22, cy + 30]], '#64748b');
+    g.fillStyle = '#b91c1c';
+    g.fillRect(cx - 18, cy - 18, 36, 36);
+    g.fillStyle = '#fca5a5';
+    g.fillRect(cx - 16, cy - 18, 32, 4);
+    g.fillStyle = '#38bdf8';
+    g.fillRect(cx - 12, cy - 8, 24, 5);
+    const coreIdx = Math.floor(b.age * (b.phase === 2 ? 12 : 6)) % 2;
+    g.drawImage(this.explosionFrames[coreIdx], cx - 12, cy + 6, 24, 24);
+  }
+
+  private drawBoss2DrillCruiser(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Heavy octagonal industrial mining rig with spinning sawtooth drill ring
+    g.fillStyle = '#08091a';
+    g.fillRect(cx - 78, cy - 9, 156, 20);
+    g.fillStyle = '#475569';
+    g.fillRect(cx - 76, cy - 7, 152, 16);
+
+    const spinSpeed = b.specialState === 'telegraph' || b.specialState === 'active' ? 6.5 : b.phase === 2 ? 3.0 : 1.5;
+    // Outer spinning sawblade ring
+    g.strokeStyle = '#08091a';
+    g.lineWidth = 10;
+    g.beginPath();
+    g.arc(cx, cy, 34, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = '#d97706';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(cx, cy, 34, 0, Math.PI * 2);
+    g.stroke();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + b.age * spinSpeed;
+      const rx = Math.round(cx + Math.cos(a) * 39);
+      const ry = Math.round(cy + Math.sin(a) * 39);
+      g.fillStyle = '#08091a';
+      g.fillRect(rx - 5, ry - 5, 10, 10);
+      g.fillStyle = i % 2 === 0 ? '#fde047' : '#cbd5e1';
+      g.fillRect(rx - 3, ry - 3, 6, 6);
+    }
+
+    // Armored hexagonal crusher chassis
+    pxPoly(g, [[cx - 26, cy - 26], [cx + 26, cy - 26], [cx + 34, cy], [cx + 22, cy + 28], [cx - 22, cy + 28], [cx - 34, cy]], '#08091a');
+    pxPoly(g, [[cx - 24, cy - 24], [cx + 24, cy - 24], [cx + 31, cy], [cx + 20, cy + 26], [cx - 20, cy + 26], [cx - 31, cy]], '#57534e');
+    pxPoly(g, [[cx - 18, cy - 18], [cx + 18, cy - 18], [cx + 22, cy], [cx + 14, cy + 18], [cx - 14, cy + 18], [cx - 22, cy]], '#b45309');
+    // Forward ramming prow bumper
+    pxPoly(g, [[cx - 18, cy + 22], [cx + 18, cy + 22], [cx, cy + 40]], '#08091a');
+    pxPoly(g, [[cx - 15, cy + 22], [cx + 15, cy + 22], [cx, cy + 37]], '#f59e0b');
+    // Glowing molten furnace core
+    const pulse = 10 + Math.round(Math.sin(b.age * 14) * 2);
+    g.fillStyle = '#f97316';
+    this.fillPixelCircle(g, cx, cy, pulse + 3);
+    g.fillStyle = '#fef08a';
+    this.fillPixelCircle(g, cx, cy, pulse - 2);
+  }
+
+  private drawBoss3OmegaDreadnought(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Colossal crimson-black twin-hull battleship with sweeping delta wings & dual pincer prows
+    pxPoly(g, [[cx - 88, cy - 12], [cx - 34, cy - 30], [cx + 34, cy - 30], [cx + 88, cy - 12], [cx + 82, cy + 16], [cx + 36, cy + 12], [cx - 36, cy + 12], [cx - 82, cy + 16]], '#08091a');
+    pxPoly(g, [[cx - 85, cy - 10], [cx - 33, cy - 28], [cx + 33, cy - 28], [cx + 85, cy - 10], [cx + 79, cy + 14], [cx + 36, cy + 10], [cx - 36, cy + 10], [cx - 79, cy + 14]], '#27272a');
+    pxPoly(g, [[cx - 70, cy - 8], [cx - 30, cy - 22], [cx + 30, cy - 22], [cx + 70, cy - 8], [cx + 62, cy + 8], [cx - 62, cy + 8]], '#52525b');
+
+    // Dual forward crimson pincer prows framing the twin beams
+    for (const side of [-1, 1]) {
+      const px = cx + side * 26;
+      pxPoly(g, [[px - 14, cy - 16], [px + 14, cy - 16], [px + 10, cy + 38], [px - 10, cy + 38]], '#08091a');
+      pxPoly(g, [[px - 12, cy - 14], [px + 12, cy - 14], [px + 8, cy + 35], [px - 8, cy + 35]], '#9f1239');
+      g.fillStyle = '#f43f5e';
+      g.fillRect(px - 8, cy - 10, 16, 36);
+      g.fillStyle = '#fda4af';
+      g.fillRect(px - 6, cy - 10, 12, 4);
+    }
+
+    // Central spinning Omega Reactor Ring
+    g.fillStyle = '#09090b';
+    this.fillPixelCircle(g, cx, cy + 2, 20);
+    g.strokeStyle = '#f43f5e';
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(cx, cy + 2, 17, b.age * 3, b.age * 3 + Math.PI * 1.6);
+    g.stroke();
+    g.fillStyle = '#ffe4e6';
+    this.fillPixelCircle(g, cx, cy + 2, 8 + Math.round(Math.sin(b.age * 16) * 2));
+  }
+
+  private drawBoss4SolarisForge(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Blazing molten-gold solar core inside twin counter-rotating gyroscopic rings + solar wing sails
+    // Swept horizontal collector struts
+    pxPoly(g, [[cx - 86, cy - 6], [cx + 86, cy - 6], [cx + 78, cy + 10], [cx - 78, cy + 10]], '#08091a');
+    pxPoly(g, [[cx - 84, cy - 4], [cx + 84, cy - 4], [cx + 76, cy + 8], [cx - 76, cy + 8]], '#7c2d12');
+    g.fillStyle = '#f59e0b';
+    g.fillRect(cx - 74, cy - 1, 148, 4);
+
+    // Outer & inner counter-rotating gyroscopic gold rings
+    g.strokeStyle = '#08091a';
+    g.lineWidth = 9;
+    g.beginPath();
+    g.arc(cx, cy + 2, 36, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = '#f59e0b';
+    g.lineWidth = 5;
+    g.beginPath();
+    g.arc(cx, cy + 2, 36, 0, Math.PI * 2);
+    g.stroke();
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + b.age * 1.8;
+      const rx = Math.round(cx + Math.cos(a) * 36);
+      const ry = Math.round(cy + 2 + Math.sin(a) * 36);
+      g.fillStyle = '#fef08a';
+      g.fillRect(rx - 3, ry - 3, 6, 6);
+    }
+
+    g.strokeStyle = '#fb923c';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx, cy + 2, 25, -b.age * 2.8, -b.age * 2.8 + Math.PI * 1.5);
+    g.stroke();
+
+    // Blazing white-gold molten sun core
+    const pulse = 15 + Math.round(Math.sin(b.age * 12) * 3);
+    g.fillStyle = '#ea580c';
+    this.fillPixelCircle(g, cx, cy + 2, pulse + 5);
+    g.fillStyle = '#facc15';
+    this.fillPixelCircle(g, cx, cy + 2, pulse);
+    g.fillStyle = '#fefce8';
+    this.fillPixelCircle(g, cx, cy + 2, Math.max(6, pulse - 6));
+  }
+
+  private drawBoss5BorealisLeviathan(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Sleek crystalline ice-blue winged leviathan with serrated glacial wings & frost mandibles
+    // Swept jagged crystalline wings
+    pxPoly(g, [
+      [cx, cy - 32],
+      [cx + 30, cy - 18],
+      [cx + 88, cy - 26],
+      [cx + 76, cy + 12],
+      [cx + 38, cy + 6],
+      [cx + 20, cy + 36],
+      [cx, cy + 22],
+      [cx - 20, cy + 36],
+      [cx - 38, cy + 6],
+      [cx - 76, cy + 12],
+      [cx - 88, cy - 26],
+      [cx - 30, cy - 18],
+    ], '#08091a');
+    pxPoly(g, [
+      [cx, cy - 29],
+      [cx + 28, cy - 16],
+      [cx + 84, cy - 23],
+      [cx + 72, cy + 9],
+      [cx + 36, cy + 4],
+      [cx + 18, cy + 33],
+      [cx, cy + 19],
+      [cx - 18, cy + 33],
+      [cx - 36, cy + 4],
+      [cx - 72, cy + 9],
+      [cx - 84, cy - 23],
+      [cx - 28, cy - 16],
+    ], '#0c4a6e');
+    pxPoly(g, [
+      [cx, cy - 24],
+      [cx + 68, cy - 16],
+      [cx + 56, cy + 3],
+      [cx + 14, cy + 22],
+      [cx, cy + 12],
+      [cx - 14, cy + 22],
+      [cx - 56, cy + 3],
+      [cx - 68, cy - 16],
+    ], '#0ea5e9');
+    // Razor white-cyan frost crest spine
+    pxPoly(g, [[cx, cy - 22], [cx + 16, cy], [cx, cy + 26], [cx - 16, cy]], '#bae6fd');
+    const pulse = 7 + Math.round(Math.sin(b.age * 14) * 2);
+    pxPoly(g, [[cx, cy - pulse - 3], [cx + pulse, cy], [cx, cy + pulse + 3], [cx - pulse, cy]], '#ffffff');
+  }
+
+  private drawBoss6HyperionSingularity(g: CanvasRenderingContext2D, cx: number, cy: number, b: CanvasBossView): void {
+    // Eldritch Event Horizon Black Hole with rotating violet-gold accretion rings (no boxy hull!)
+    // Outer rotating violet-gold rune ring
+    g.strokeStyle = '#4c1d95';
+    g.lineWidth = 8;
+    g.beginPath();
+    g.arc(cx, cy, 42, 0, Math.PI * 2);
+    g.stroke();
+
+    g.strokeStyle = '#c084fc';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx, cy, 42, b.age * 2.2, b.age * 2.2 + Math.PI * 1.4);
+    g.stroke();
+
+    g.strokeStyle = '#facc15';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx, cy, 31, -b.age * 3.1, -b.age * 3.1 + Math.PI * 1.5);
+    g.stroke();
+
+    // Orbiting void energy sparks
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + b.age * (b.phase === 2 ? 3.5 : 2.0);
+      const sx = Math.round(cx + Math.cos(a) * 37);
+      const sy = Math.round(cy + Math.sin(a) * 37);
+      g.fillStyle = i % 2 === 0 ? '#fde047' : '#e879f9';
+      g.fillRect(sx - 2, sy - 2, 5, 5);
+    }
+
+    // Glowing accretion halo & pitch-black Event Horizon singularity core
+    const haloR = 23 + Math.round(Math.sin(b.age * 10) * 2);
+    g.fillStyle = '#9333ea';
+    this.fillPixelCircle(g, cx, cy, haloR);
+    g.fillStyle = '#e879f9';
+    this.fillPixelCircle(g, cx, cy, haloR - 4);
+    g.fillStyle = '#05020d';
+    this.fillPixelCircle(g, cx, cy, 14);
+    // Tiny gleaming starlight pinhole in center
+    g.fillStyle = '#fef08a';
+    g.fillRect(cx - 1, cy - 1, 3, 3);
   }
 
   private drawAstronaut(g: CanvasRenderingContext2D, a: CanvasAstronautView): void {

@@ -60,6 +60,12 @@ export interface CanvasBossView {
   subParts: CanvasBossSubPartView[];
   beamState: 'idle' | 'telegraph' | 'firing';
   beamOffsetsX: number[];
+  specialState: 'idle' | 'telegraph' | 'active' | 'recover';
+  specialTimer: number;
+  specialTargetX: number;
+  specialTargetZ: number;
+  beamSweepDir: number;
+  orbitAngle: number;
 }
 
 export interface CanvasStarView {

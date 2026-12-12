@@ -92,6 +92,14 @@ interface Boss2D {
   beamStateTimer: number;
   beamHitCooldown: number;
   beamOffsetsX: number[];
+  specialState: 'idle' | 'telegraph' | 'active' | 'recover';
+  specialTimer: number;
+  specialCooldown: number;
+  specialTargetX: number;
+  specialTargetZ: number;
+  beamSweepDir: number;
+  orbitAngle: number;
+  ramHitCooldown: number;
 }
 
 interface Star2D extends CanvasStarView {
@@ -981,10 +989,10 @@ export class CanvasArcadeEngine implements IGameEngine {
     const subParts: BossSubPart2D[] =
       bossStageId === 6
         ? [
-            { id: 'pylon-fl', offsetX: -3.8, offsetZ: 1.1, x: -3.8, z: -15.4, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.2 },
-            { id: 'pylon-fr', offsetX: 3.8, offsetZ: 1.1, x: 3.8, z: -15.4, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.2 },
-            { id: 'pylon-rl', offsetX: -4.6, offsetZ: -0.9, x: -4.6, z: -17.4, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.8 },
-            { id: 'pylon-rr', offsetX: 4.6, offsetZ: -0.9, x: 4.6, z: -17.4, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.8 },
+            { id: 'pylon-0', offsetX: 4.1, offsetZ: 0, x: 4.1, z: -16.5, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.1 },
+            { id: 'pylon-1', offsetX: 0, offsetZ: 2.2, x: 0, z: -14.3, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.5 },
+            { id: 'pylon-2', offsetX: -4.1, offsetZ: 0, x: -4.1, z: -16.5, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.9 },
+            { id: 'pylon-3', offsetX: 0, offsetZ: -2.2, x: 0, z: -18.7, hp: subHp, maxHp: subHp, alive: true, fireTimer: 2.3 },
           ]
         : [
             { id: 'left', offsetX: -wingX, offsetZ: 0.4, x: -wingX, z: -16.1, hp: subHp, maxHp: subHp, alive: true, fireTimer: 1.4 },
@@ -997,7 +1005,7 @@ export class CanvasArcadeEngine implements IGameEngine {
         : bossStageId === 4
           ? [-1.9, 1.9]
           : bossStageId === 6
-            ? [-1.85, 1.85]
+            ? [-2.45, 2.45]
             : [0];
 
     this.enemiesSpawned++;
@@ -1023,6 +1031,14 @@ export class CanvasArcadeEngine implements IGameEngine {
       beamStateTimer: 0,
       beamHitCooldown: 0,
       beamOffsetsX,
+      specialState: 'idle',
+      specialTimer: 0,
+      specialCooldown: 3.6,
+      specialTargetX: 0,
+      specialTargetZ: 5.0,
+      beamSweepDir: 1,
+      orbitAngle: 0,
+      ramHitCooldown: 0,
     };
 
     this.audio.setMusicMode('boss');
@@ -1358,32 +1374,205 @@ export class CanvasArcadeEngine implements IGameEngine {
       return;
     }
 
-    const swaySpeed = b.phase === 2 ? 1.05 : 0.65;
-    if (b.beamState !== 'firing') {
-      b.x = Math.sin(b.age * swaySpeed) * 4.4;
+    const diff = getDifficultyDef(this.difficulty);
+    if (b.ramHitCooldown > 0) b.ramHitCooldown -= dt;
+
+    // Boss 6: Actively orbit all 4 destructible quantum pylons around the Singularity core
+    if (b.stageId === 6) {
+      b.orbitAngle += dt * (b.phase === 2 ? 1.15 : 0.68);
+      for (let i = 0; i < b.subParts.length; i++) {
+        const a = b.orbitAngle + (i / b.subParts.length) * Math.PI * 2;
+        b.subParts[i].offsetX = Math.cos(a) * 4.1;
+        b.subParts[i].offsetZ = Math.sin(a) * 2.15;
+      }
+    }
+
+    // Horizontal & vertical movement (customized per boss!)
+    if (b.stageId === 2 && b.specialState !== 'idle') {
+      if (b.specialState === 'telegraph') {
+        // Track player X gently during early lock-on, then hold lane steady
+        b.x += (b.specialTargetX - b.x) * Math.min(1, dt * 4.5);
+        b.specialTimer -= dt;
+        if (b.specialTimer <= 0) {
+          b.specialState = 'active';
+          b.specialTimer = 0.9;
+          this.audio.playLaserActivate();
+          this.screenShake = Math.max(this.screenShake, 0.35);
+        }
+      } else if (b.specialState === 'active') {
+        // Fast forward ramming lunge down the telegraphed lane!
+        b.z = Math.min(2.4, b.z + dt * (b.phase === 2 ? 15.5 : 13.0));
+        if (!this.missionEnding && b.ramHitCooldown <= 0 && Math.abs(this.playerX - b.x) < 2.6 && Math.abs(this.playerZ - b.z) < 2.3) {
+          b.ramHitCooldown = 0.55;
+          this.damagePlayer(24);
+        }
+        b.specialTimer -= dt;
+        if (b.z >= 2.35 || b.specialTimer <= 0) {
+          // Burst of radial mining shrapnel at apex of charge
+          const shards = b.phase === 2 ? 10 : 8;
+          for (let k = 0; k < shards; k++) {
+            const a = (k / shards) * Math.PI * 2;
+            this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.2, Math.cos(a) * 8.2, k % 2 === 0);
+          }
+          b.specialState = 'recover';
+          b.specialTimer = 1.1;
+        }
+      } else if (b.specialState === 'recover') {
+        b.z += (b.targetZ - b.z) * Math.min(1, dt * 4.2);
+        b.specialTimer -= dt;
+        if (Math.abs(b.z - b.targetZ) < 0.15 || b.specialTimer <= 0) {
+          b.z = b.targetZ;
+          b.specialState = 'idle';
+          b.specialCooldown = b.phase === 2 ? 5.6 : 7.4;
+        }
+      }
+    } else if (b.stageId === 3 && b.beamState === 'firing') {
+      // Boss 3 (Omega Dreadnought): Twin parallel beams SWEEP across the arena!
+      const sweepSpd = b.phase === 2 ? 2.8 : 2.05;
+      b.x += b.beamSweepDir * sweepSpd * dt;
+      if (b.x > 4.8) {
+        b.x = 4.8;
+        b.beamSweepDir = -1;
+      } else if (b.x < -4.8) {
+        b.x = -4.8;
+        b.beamSweepDir = 1;
+      }
+    } else if (b.beamState !== 'firing') {
+      const swaySpeed = b.stageId === 5 ? (b.phase === 2 ? 1.45 : 1.0) : b.phase === 2 ? 1.05 : 0.65;
+      const swaySpan = b.stageId === 5 ? 5.2 : b.stageId === 6 ? 3.4 : 4.4;
+      b.x = Math.sin(b.age * swaySpeed) * swaySpan;
     }
     this.syncBossSubParts(b);
 
-    const diff = getDifficultyDef(this.difficulty);
+    // Signature Special Attacks per Boss (fair & clearly telegraphed!)
+    if (b.specialState === 'idle') {
+      b.specialCooldown -= dt * (b.phase === 2 ? 1.25 : 1.0);
+      if (b.specialCooldown <= 0 && b.beamState === 'idle') {
+        if (b.stageId === 1) {
+          // Boss 1 (Aegis Carrier): Deploy escort Interceptor drones from hangar bays
+          if (this.enemies.length < 4) {
+            b.specialState = 'active';
+            b.specialTimer = 0.85;
+            const count = b.phase === 2 ? 3 : 2;
+            const offsets = count === 3 ? [-3.4, 0, 3.4] : [-3.2, 3.2];
+            for (const ox of offsets) {
+              const sx = Math.max(-ARENA_X + 1, Math.min(ARENA_X - 1, b.x + ox));
+              this.spawnEnemy('interceptor', sx, 'sine', 4.6, 0.72, null);
+              const spawned = this.enemies[this.enemies.length - 1];
+              if (spawned) spawned.z = b.z + 1.6;
+            }
+            this.emitWorldCallout('LAUNCHING DRONES!', b.x, b.z + 1.6, 'cyan');
+            this.audio.playMissile();
+          }
+          b.specialCooldown = b.phase === 2 ? 5.8 : 7.6;
+        } else if (b.stageId === 2) {
+          // Boss 2 (Kronos Drill-Cruiser): Lock-on Ramming Charge
+          b.specialState = 'telegraph';
+          b.specialTimer = 1.15;
+          b.specialTargetX = Math.max(-5.2, Math.min(5.2, this.playerX));
+          this.emitWorldCallout('DRILL CHARGE!', b.x, b.z + 1.6, 'gold');
+          this.audio.playBossWarning();
+        } else if (b.stageId === 4) {
+          // Boss 4 (Solaris Forge): Expanding Solar Flare Ring with safe gap
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.85;
+          this.emitWorldCallout('SOLAR FLARE!', b.x, b.z + 1.6, 'gold');
+          this.audio.playMissile();
+        } else if (b.stageId === 5) {
+          // Boss 5 (Borealis Leviathan): Aimed Cryo Frost-Lance sniper lock
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.95;
+          b.specialTargetX = this.playerX;
+          b.specialTargetZ = this.playerZ;
+          this.emitWorldCallout('FROST LANCE!', b.x, b.z + 1.6, 'cyan');
+          this.audio.playUiClick();
+        } else if (b.stageId === 6) {
+          // Boss 6 (Hyperion Singularity): Gravity Vortex Pull + Double-Helix Void Spiral
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.9;
+          this.emitWorldCallout('GRAVITY WELL!', b.x, b.z + 1.6, 'red');
+          this.audio.playBossWarning();
+        } else {
+          b.specialCooldown = 5.0;
+        }
+      }
+    } else if (b.stageId !== 2) {
+      b.specialTimer -= dt;
+      if (b.stageId === 1 && b.specialState === 'active' && b.specialTimer <= 0) {
+        b.specialState = 'idle';
+      } else if (b.stageId === 4 && b.specialState === 'telegraph' && b.specialTimer <= 0) {
+        // Fire expanding 14-orb (16 in P2) solar flare ring with a clear 3-orb dodge gap!
+        const total = b.phase === 2 ? 16 : 14;
+        const gapStart = Math.floor(Math.random() * total);
+        const spd = b.phase === 2 ? 8.2 : 7.0;
+        for (let k = 0; k < total; k++) {
+          const distFromGap = (k - gapStart + total) % total;
+          if (distFromGap < 3) continue; // Guaranteed fair dodge gap!
+          const a = (k / total) * Math.PI * 2;
+          this.spawnEnemyBullet(b.x, b.z + 0.6, Math.sin(a) * spd, Math.cos(a) * spd, k % 2 === 0);
+        }
+        this.spawnRing(b.x, b.z, '#facc15', 3.4);
+        this.audio.playExplosion('medium');
+        b.specialState = 'idle';
+        b.specialCooldown = b.phase === 2 ? 4.0 : 5.2;
+      } else if (b.stageId === 5 && b.specialState === 'telegraph' && b.specialTimer <= 0) {
+        // Unleash high-velocity 3-bolt (5-bolt P2) Frost Lance down the locked vector!
+        const dx = b.specialTargetX - b.x;
+        const dz = b.specialTargetZ - (b.z + 1.2);
+        const base = Math.atan2(dx, dz);
+        const bolts = b.phase === 2 ? 5 : 3;
+        for (let k = 0; k < bolts; k++) {
+          const spd = 12.2 + k * 1.45;
+          const spread = (k - Math.floor(bolts / 2)) * 0.045;
+          this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(base + spread) * spd, Math.cos(base + spread) * spd, true);
+        }
+        this.spawnRing(b.x, b.z + 1.2, '#38bdf8', 2.0);
+        this.audio.playLaserActivate();
+        b.specialState = 'idle';
+        b.specialCooldown = b.phase === 2 ? 4.2 : 5.6;
+      } else if (b.stageId === 6) {
+        if (b.specialState === 'telegraph' && b.specialTimer <= 0) {
+          b.specialState = 'active';
+          b.specialTimer = 2.1;
+          this.audio.playShieldActivate();
+        } else if (b.specialState === 'active') {
+          // Gentle, fair Gravity Well tug toward upper-center while firing void spirals
+          if (!this.missionEnding) {
+            const gx = b.x - this.playerX;
+            const gz = b.z + 3.2 - this.playerZ;
+            const dist = Math.hypot(gx, gz) || 1;
+            const pull = b.phase === 2 ? 3.7 : 3.0;
+            this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX + (gx / dist) * pull * dt));
+            this.playerZ = Math.max(ARENA_Z_MIN + 2, Math.min(ARENA_Z_MAX, this.playerZ + (gz / dist) * pull * dt));
+          }
+          if (b.specialTimer <= 0) {
+            b.specialState = 'idle';
+            b.specialCooldown = b.phase === 2 ? 5.6 : 7.5;
+          }
+        }
+      }
+    }
 
+    // Destructible Sub-Part Weapons
     for (const sp of b.subParts) {
       if (!sp.alive) continue;
       sp.fireTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.3 : 1);
       if (sp.fireTimer <= 0) {
-        sp.fireTimer = b.stageId >= 3 ? 1.45 : 1.95;
+        sp.fireTimer = b.stageId === 6 ? 1.75 : b.stageId >= 3 ? 1.45 : 1.95;
         const dx = this.playerX - sp.x;
         const dz = this.playerZ - (sp.z + 1.1);
         const base = Math.atan2(dx, dz);
-        const fan = b.phase === 2 ? [-0.22, 0, 0.22] : [-0.12, 0.12];
+        const fan = b.stageId === 6 ? [0] : b.phase === 2 ? [-0.22, 0, 0.22] : [-0.12, 0.12];
         for (const off of fan) {
           this.spawnEnemyBullet(sp.x, sp.z + 1.1, Math.sin(base + off) * 9.4, Math.cos(base + off) * 9.4);
         }
       }
     }
 
+    // Central Core Bullet Patterns
     b.volleyTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.35 : 1);
-    if (b.volleyTimer <= 0) {
-      b.volleyTimer = b.stageId === 2 || b.stageId === 6 ? 0.52 : b.stageId === 4 ? 0.95 : 1.3;
+    if (b.volleyTimer <= 0 && !(b.stageId === 2 && b.specialState === 'active')) {
+      b.volleyTimer = b.stageId === 2 || b.stageId === 6 ? 0.52 : b.stageId === 4 ? 1.1 : 1.3;
       if (b.stageId === 2 || b.stageId === 6) {
         b.spiralAngle += b.stageId === 6 ? 0.52 : 0.42;
         const arms = b.phase === 2 ? (b.stageId === 6 ? 8 : 6) : b.stageId === 6 ? 6 : 4;
@@ -1392,10 +1581,11 @@ export class CanvasArcadeEngine implements IGameEngine {
           this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.4, Math.cos(a) * 8.4, k % 2 === 0);
         }
       } else if (b.stageId === 5) {
-        // Borealis Leviathan wide cryo fan
+        // Borealis Leviathan alternating criss-cross ice curtain
         const count = b.phase === 2 ? 9 : 7;
+        const skew = Math.sin(b.age * 2.4) * 0.22;
         for (let k = 0; k < count; k++) {
-          const a = (k / (count - 1) - 0.5) * 1.75;
+          const a = (k / (count - 1) - 0.5) * 1.75 + skew;
           this.spawnEnemyBullet(b.x, b.z + 1.8, Math.sin(a) * 9.0, Math.cos(a) * 9.0, k % 2 === 0);
         }
       } else {
@@ -1407,18 +1597,25 @@ export class CanvasArcadeEngine implements IGameEngine {
       }
     }
 
+    // Hyper-Beam Cycle (paused while Boss 2 is mid-ramming charge!)
     if (b.beamHitCooldown > 0) b.beamHitCooldown -= dt;
+    const canCycleBeam = !(b.stageId === 2 && b.specialState !== 'idle');
     if (b.beamState === 'idle') {
-      b.beamCycleTimer -= dt * (b.phase === 2 ? 1.45 : 1.0);
-      if (b.beamCycleTimer <= 0) {
-        b.beamState = 'telegraph';
-        b.beamStateTimer = 1.05;
+      if (canCycleBeam) {
+        b.beamCycleTimer -= dt * (b.phase === 2 ? 1.45 : 1.0);
+        if (b.beamCycleTimer <= 0) {
+          b.beamState = 'telegraph';
+          b.beamStateTimer = 1.05;
+          if (b.stageId === 3) {
+            b.beamSweepDir = b.x >= 0 ? -1 : 1;
+          }
+        }
       }
     } else if (b.beamState === 'telegraph') {
       b.beamStateTimer -= dt;
       if (b.beamStateTimer <= 0) {
         b.beamState = 'firing';
-        b.beamStateTimer = 1.35;
+        b.beamStateTimer = b.stageId === 3 ? 1.95 : 1.35;
         this.audio.playLaserActivate();
         this.screenShake = Math.max(this.screenShake, 0.35);
       }
@@ -1473,6 +1670,10 @@ export class CanvasArcadeEngine implements IGameEngine {
 
     if (b.phase === 1 && b.hp <= b.maxHp * 0.5) {
       b.phase = 2;
+      if (b.stageId === 6) {
+        // Hyperion Singularity unlocks 3rd center beam in Phase 2!
+        b.beamOffsetsX = [-2.45, 0, 2.45];
+      }
       this.spawnRing(b.x, b.z, '#f43f5e', 3.5);
       this.audio.playBossWarning();
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.06);
@@ -1485,6 +1686,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       b.deathTimer = 1.45;
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.075);
       b.beamState = 'idle';
+      b.specialState = 'idle';
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         if (!this.projectiles[i].fromPlayer) this.projectiles.splice(i, 1);
       }
@@ -1919,6 +2121,12 @@ export class CanvasArcadeEngine implements IGameEngine {
           subParts: this.boss.subParts,
           beamState: this.boss.beamState,
           beamOffsetsX: this.boss.beamOffsetsX,
+          specialState: this.boss.specialState,
+          specialTimer: this.boss.specialTimer,
+          specialTargetX: this.boss.specialTargetX,
+          specialTargetZ: this.boss.specialTargetZ,
+          beamSweepDir: this.boss.beamSweepDir,
+          orbitAngle: this.boss.orbitAngle,
         }
       : null;
 

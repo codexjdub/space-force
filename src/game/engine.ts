@@ -120,6 +120,14 @@ interface BossEntity {
   beamState: 'idle' | 'telegraph' | 'firing';
   beamStateTimer: number;
   beamHitCooldown: number;
+  specialState: 'idle' | 'telegraph' | 'active' | 'recover';
+  specialTimer: number;
+  specialCooldown: number;
+  specialTargetX: number;
+  specialTargetZ: number;
+  beamSweepDir: number;
+  orbitAngle: number;
+  ramHitCooldown: number;
 }
 
 interface StarEntity {
@@ -1484,6 +1492,14 @@ export class SpaceForceEngine {
       beamState: 'idle',
       beamStateTimer: 0,
       beamHitCooldown: 0,
+      specialState: 'idle',
+      specialTimer: 0,
+      specialCooldown: 3.6,
+      specialTargetX: 0,
+      specialTargetZ: 5.0,
+      beamSweepDir: 1,
+      orbitAngle: 0,
+      ramHitCooldown: 0,
     };
 
     this.audio.setMusicMode('boss');
@@ -1888,27 +1904,220 @@ export class SpaceForceEngine {
       return;
     }
 
-    // Horizontal patrol (pauses while firing hyper-beam!)
-    const swaySpeed = b.phase === 2 ? 1.05 : 0.65;
-    if (b.beamState !== 'firing') {
-      b.x = Math.sin(b.age * swaySpeed) * 4.4;
-    }
-    b.handle.group.position.set(b.x, 0.1, b.z + Math.sin(b.age * 1.4) * 0.4);
-
     const diff = getDifficultyDef(this.difficulty);
+    if (b.ramHitCooldown > 0) b.ramHitCooldown -= dt;
+
+    // Boss 6: Actively orbit all 4 destructible 3D quantum pylons around the Event Horizon core
+    if (b.stageId === 6) {
+      b.orbitAngle += dt * (b.phase === 2 ? 1.15 : 0.68);
+      for (let i = 0; i < b.subParts.length; i++) {
+        const a = b.orbitAngle + (i / b.subParts.length) * Math.PI * 2;
+        const ox = Math.cos(a) * 4.1;
+        const oz = Math.sin(a) * 2.15;
+        b.subParts[i].localOffset.set(ox, 0.25, oz);
+        b.subParts[i].mesh.position.set(ox, 0.25, oz);
+      }
+    }
+
+    // Customized movement per Boss
+    if (b.stageId === 2 && b.specialState !== 'idle') {
+      if (b.specialState === 'telegraph') {
+        b.x += (b.specialTargetX - b.x) * Math.min(1, dt * 4.5);
+        b.specialTimer -= dt;
+        if (b.handle.specialLane) {
+          b.handle.specialLane.visible = Math.floor(b.age * 18) % 2 === 0;
+        }
+        if (b.specialTimer <= 0) {
+          b.specialState = 'active';
+          b.specialTimer = 0.9;
+          if (b.handle.specialLane) b.handle.specialLane.visible = true;
+          this.audio.playLaserActivate();
+          this.screenShake = Math.max(this.screenShake, 0.35);
+        }
+      } else if (b.specialState === 'active') {
+        b.z = Math.min(2.4, b.z + dt * (b.phase === 2 ? 15.5 : 13.0));
+        if (!this.missionEnding && b.ramHitCooldown <= 0 && Math.abs(this.playerX - b.x) < 2.6 && Math.abs(this.playerZ - b.z) < 2.3) {
+          b.ramHitCooldown = 0.55;
+          this.damagePlayer(24);
+        }
+        b.specialTimer -= dt;
+        if (b.z >= 2.35 || b.specialTimer <= 0) {
+          if (b.handle.specialLane) b.handle.specialLane.visible = false;
+          const shards = b.phase === 2 ? 10 : 8;
+          for (let k = 0; k < shards; k++) {
+            const a = (k / shards) * Math.PI * 2;
+            this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(a) * 8.2, Math.cos(a) * 8.2, k % 2 === 0);
+          }
+          b.specialState = 'recover';
+          b.specialTimer = 1.1;
+        }
+      } else if (b.specialState === 'recover') {
+        b.z += (b.targetZ - b.z) * Math.min(1, dt * 4.2);
+        b.specialTimer -= dt;
+        if (Math.abs(b.z - b.targetZ) < 0.15 || b.specialTimer <= 0) {
+          b.z = b.targetZ;
+          b.specialState = 'idle';
+          b.specialCooldown = b.phase === 2 ? 5.6 : 7.4;
+        }
+      }
+    } else if (b.stageId === 3 && b.beamState === 'firing') {
+      // Boss 3 (Omega Dreadnought): Twin parallel beams SWEEP across the arena!
+      const sweepSpd = b.phase === 2 ? 2.8 : 2.05;
+      b.x += b.beamSweepDir * sweepSpd * dt;
+      if (b.x > 4.8) {
+        b.x = 4.8;
+        b.beamSweepDir = -1;
+      } else if (b.x < -4.8) {
+        b.x = -4.8;
+        b.beamSweepDir = 1;
+      }
+    } else if (b.beamState !== 'firing') {
+      const swaySpeed = b.stageId === 5 ? (b.phase === 2 ? 1.45 : 1.0) : b.phase === 2 ? 1.05 : 0.65;
+      const swaySpan = b.stageId === 5 ? 5.2 : b.stageId === 6 ? 3.4 : 4.4;
+      b.x = Math.sin(b.age * swaySpeed) * swaySpan;
+    }
+    b.handle.group.position.set(b.x, 0.1, b.z + (b.stageId === 2 && b.specialState !== 'idle' ? 0 : Math.sin(b.age * 1.4) * 0.4));
+
+    // Signature Special Attacks per Boss (fair & telegraphed!)
+    if (b.specialState === 'idle') {
+      b.specialCooldown -= dt * (b.phase === 2 ? 1.25 : 1.0);
+      if (b.specialCooldown <= 0 && b.beamState === 'idle') {
+        if (b.stageId === 1) {
+          if (this.enemies.length < 4) {
+            b.specialState = 'active';
+            b.specialTimer = 0.85;
+            const count = b.phase === 2 ? 3 : 2;
+            const offsets = count === 3 ? [-3.4, 0, 3.4] : [-3.2, 3.2];
+            for (const ox of offsets) {
+              const sx = Math.max(-ARENA_X + 1, Math.min(ARENA_X - 1, b.x + ox));
+              this.spawnEnemy('interceptor', sx, 'sine', 4.6, 0.72, null);
+              const spawned = this.enemies[this.enemies.length - 1];
+              if (spawned) {
+                spawned.z = b.z + 1.6;
+                spawned.mesh.position.set(spawned.x, 0, spawned.z);
+              }
+            }
+            this.emitWorldCallout('LAUNCHING DRONES!', b.x, b.z + 1.6, 'cyan');
+            this.audio.playMissile();
+          }
+          b.specialCooldown = b.phase === 2 ? 5.8 : 7.6;
+        } else if (b.stageId === 2) {
+          b.specialState = 'telegraph';
+          b.specialTimer = 1.15;
+          b.specialTargetX = Math.max(-5.2, Math.min(5.2, this.playerX));
+          this.emitWorldCallout('DRILL CHARGE!', b.x, b.z + 1.6, 'gold');
+          this.audio.playBossWarning();
+        } else if (b.stageId === 4) {
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.85;
+          if (b.handle.specialRing) b.handle.specialRing.visible = true;
+          this.emitWorldCallout('SOLAR FLARE!', b.x, b.z + 1.6, 'gold');
+          this.audio.playMissile();
+        } else if (b.stageId === 5) {
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.95;
+          b.specialTargetX = this.playerX;
+          b.specialTargetZ = this.playerZ;
+          this.emitWorldCallout('FROST LANCE!', b.x, b.z + 1.6, 'cyan');
+          this.audio.playUiClick();
+        } else if (b.stageId === 6) {
+          b.specialState = 'telegraph';
+          b.specialTimer = 0.9;
+          if (b.handle.specialRing) b.handle.specialRing.visible = true;
+          this.emitWorldCallout('GRAVITY WELL!', b.x, b.z + 1.6, 'red');
+          this.audio.playBossWarning();
+        } else {
+          b.specialCooldown = 5.0;
+        }
+      }
+    } else if (b.stageId !== 2) {
+      b.specialTimer -= dt;
+      if (b.stageId === 1 && b.specialState === 'active' && b.specialTimer <= 0) {
+        b.specialState = 'idle';
+      } else if (b.stageId === 4 && b.specialState === 'telegraph') {
+        if (b.handle.specialRing) {
+          const s = 1 + Math.sin(b.age * 20) * 0.25;
+          b.handle.specialRing.scale.set(s, s, 1);
+        }
+        if (b.specialTimer <= 0) {
+          if (b.handle.specialRing) b.handle.specialRing.visible = false;
+          const total = b.phase === 2 ? 16 : 14;
+          const gapStart = Math.floor(Math.random() * total);
+          const spd = b.phase === 2 ? 8.2 : 7.0;
+          for (let k = 0; k < total; k++) {
+            const distFromGap = (k - gapStart + total) % total;
+            if (distFromGap < 3) continue;
+            const a = (k / total) * Math.PI * 2;
+            this.spawnEnemyBullet(b.x, b.z + 0.6, Math.sin(a) * spd, Math.cos(a) * spd, k % 2 === 0);
+          }
+          this.spawnShockwave(b.x, b.z, 0xfacc15, 11);
+          this.audio.playExplosion('medium');
+          b.specialState = 'idle';
+          b.specialCooldown = b.phase === 2 ? 4.0 : 5.2;
+        }
+      } else if (b.stageId === 5 && b.specialState === 'telegraph') {
+        const dx = b.specialTargetX - b.x;
+        const dz = b.specialTargetZ - (b.z + 1.2);
+        const angle = Math.atan2(dx, dz);
+        if (b.handle.specialLaser) {
+          b.handle.specialLaser.visible = Math.floor(b.age * 22) % 2 === 0;
+          b.handle.specialLaser.rotation.set(-Math.PI / 2, 0, -angle);
+          b.handle.specialLaser.position.set(Math.sin(angle) * 11, 0.25, 1.2 + Math.cos(angle) * 11);
+        }
+        if (b.specialTimer <= 0) {
+          if (b.handle.specialLaser) b.handle.specialLaser.visible = false;
+          const bolts = b.phase === 2 ? 5 : 3;
+          for (let k = 0; k < bolts; k++) {
+            const spd = 12.2 + k * 1.45;
+            const spread = (k - Math.floor(bolts / 2)) * 0.045;
+            this.spawnEnemyBullet(b.x, b.z + 1.2, Math.sin(angle + spread) * spd, Math.cos(angle + spread) * spd, true);
+          }
+          this.spawnShockwave(b.x, b.z + 1.2, 0x38bdf8, 6.5);
+          this.audio.playLaserActivate();
+          b.specialState = 'idle';
+          b.specialCooldown = b.phase === 2 ? 4.2 : 5.6;
+        }
+      } else if (b.stageId === 6) {
+        if (b.handle.specialRing) {
+          b.handle.specialRing.visible = true;
+          const prog = (b.age * (b.specialState === 'active' ? 1.8 : 1.1)) % 1;
+          const sc = 2.6 * (1 - prog) + 0.5;
+          b.handle.specialRing.scale.set(sc, sc, 1);
+        }
+        if (b.specialState === 'telegraph' && b.specialTimer <= 0) {
+          b.specialState = 'active';
+          b.specialTimer = 2.1;
+          this.audio.playShieldActivate();
+        } else if (b.specialState === 'active') {
+          if (!this.missionEnding) {
+            const gx = b.x - this.playerX;
+            const gz = b.z + 3.2 - this.playerZ;
+            const dist = Math.hypot(gx, gz) || 1;
+            const pull = b.phase === 2 ? 3.7 : 3.0;
+            this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX + (gx / dist) * pull * dt));
+            this.playerZ = Math.max(ARENA_Z_MIN + 2, Math.min(ARENA_Z_MAX, this.playerZ + (gz / dist) * pull * dt));
+          }
+          if (b.specialTimer <= 0) {
+            if (b.handle.specialRing) b.handle.specialRing.visible = false;
+            b.specialState = 'idle';
+            b.specialCooldown = b.phase === 2 ? 5.6 : 7.5;
+          }
+        }
+      }
+    }
 
     // Destructible sub-part firing
     for (const sp of b.subParts) {
       if (!sp.alive) continue;
       sp.fireTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.3 : 1);
       if (sp.fireTimer <= 0) {
-        sp.fireTimer = b.stageId >= 3 ? 1.45 : 1.95;
+        sp.fireTimer = b.stageId === 6 ? 1.75 : b.stageId >= 3 ? 1.45 : 1.95;
         const wx = b.x + sp.localOffset.x;
         const wz = b.z + sp.localOffset.z + 1.2;
         const dx = this.playerX - wx;
         const dz = this.playerZ - wz;
         const base = Math.atan2(dx, dz);
-        const fan = b.phase === 2 ? [-0.22, 0, 0.22] : [-0.12, 0.12];
+        const fan = b.stageId === 6 ? [0] : b.phase === 2 ? [-0.22, 0, 0.22] : [-0.12, 0.12];
         for (const off of fan) {
           this.spawnEnemyBullet(wx, wz, Math.sin(base + off) * 9.4, Math.cos(base + off) * 9.4);
         }
@@ -1917,8 +2126,8 @@ export class SpaceForceEngine {
 
     // Central core bullet pattern
     b.volleyTimer -= dt * diff.enemyFireMult * (b.phase === 2 ? 1.35 : 1);
-    if (b.volleyTimer <= 0) {
-      b.volleyTimer = b.stageId === 2 || b.stageId === 6 ? 0.52 : b.stageId === 4 ? 0.95 : 1.3;
+    if (b.volleyTimer <= 0 && !(b.stageId === 2 && b.specialState === 'active')) {
+      b.volleyTimer = b.stageId === 2 || b.stageId === 6 ? 0.52 : b.stageId === 4 ? 1.1 : 1.3;
       if (b.stageId === 2 || b.stageId === 6) {
         b.spiralAngle += b.stageId === 6 ? 0.52 : 0.42;
         const arms = b.phase === 2 ? (b.stageId === 6 ? 8 : 6) : b.stageId === 6 ? 6 : 4;
@@ -1928,8 +2137,9 @@ export class SpaceForceEngine {
         }
       } else if (b.stageId === 5) {
         const count = b.phase === 2 ? 9 : 7;
+        const skew = Math.sin(b.age * 2.4) * 0.22;
         for (let k = 0; k < count; k++) {
-          const a = (k / (count - 1) - 0.5) * 1.75;
+          const a = (k / (count - 1) - 0.5) * 1.75 + skew;
           this.spawnEnemyBullet(b.x, b.z + 1.8, Math.sin(a) * 9.0, Math.cos(a) * 9.0, k % 2 === 0);
         }
       } else {
@@ -1941,31 +2151,46 @@ export class SpaceForceEngine {
       }
     }
 
-    // Telegraphed Hyper-Beam Attack Cycle
+    // Telegraphed Hyper-Beam Attack Cycle (Boss 6 activates center 3rd beam in Phase 2!)
     if (b.beamHitCooldown > 0) b.beamHitCooldown -= dt;
+    const isBeamEnabled = (idx: number) => !(b.stageId === 6 && b.phase === 1 && idx === 1);
+    const canCycleBeam = !(b.stageId === 2 && b.specialState !== 'idle');
+
     if (b.beamState === 'idle') {
-      b.beamCycleTimer -= dt * (b.phase === 2 ? 1.45 : 1.0);
-      if (b.beamCycleTimer <= 0) {
-        b.beamState = 'telegraph';
-        b.beamStateTimer = 1.05;
-        for (const t of b.handle.telegraphLines) t.visible = true;
+      if (canCycleBeam) {
+        b.beamCycleTimer -= dt * (b.phase === 2 ? 1.45 : 1.0);
+        if (b.beamCycleTimer <= 0) {
+          b.beamState = 'telegraph';
+          b.beamStateTimer = 1.05;
+          if (b.stageId === 3) {
+            b.beamSweepDir = b.x >= 0 ? -1 : 1;
+          }
+          b.handle.telegraphLines.forEach((t, idx) => {
+            t.visible = isBeamEnabled(idx);
+          });
+        }
       }
     } else if (b.beamState === 'telegraph') {
       b.beamStateTimer -= dt;
       const blink = Math.floor(b.beamStateTimer * 18) % 2 === 0;
-      for (const t of b.handle.telegraphLines) t.visible = blink;
+      b.handle.telegraphLines.forEach((t, idx) => {
+        t.visible = blink && isBeamEnabled(idx);
+      });
       if (b.beamStateTimer <= 0) {
         b.beamState = 'firing';
-        b.beamStateTimer = 1.35;
+        b.beamStateTimer = b.stageId === 3 ? 1.95 : 1.35;
         for (const t of b.handle.telegraphLines) t.visible = false;
-        for (const bm of b.handle.beamMeshes) bm.visible = true;
+        b.handle.beamMeshes.forEach((bm, idx) => {
+          bm.visible = isBeamEnabled(idx);
+        });
         this.audio.playLaserActivate();
         this.screenShake = Math.max(this.screenShake, 0.35);
       }
     } else if (b.beamState === 'firing') {
       b.beamStateTimer -= dt;
       const pulse = 0.88 + Math.sin(this.missionTime * 42) * 0.16;
-      for (const bm of b.handle.beamMeshes) {
+      b.handle.beamMeshes.forEach((bm, idx) => {
+        if (!isBeamEnabled(idx)) return;
         bm.scale.set(pulse, 1, pulse);
         const beamWorldX = b.x + bm.position.x;
         if (
@@ -1977,7 +2202,7 @@ export class SpaceForceEngine {
           b.beamHitCooldown = 0.35;
           this.damagePlayer(20);
         }
-      }
+      });
       if (b.beamStateTimer <= 0) {
         b.beamState = 'idle';
         b.beamCycleTimer = b.phase === 2 ? 4.2 : 5.6;
@@ -2023,8 +2248,12 @@ export class SpaceForceEngine {
       b.dying = true;
       b.deathTimer = 1.45;
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.075);
+      b.specialState = 'idle';
       for (const t of b.handle.telegraphLines) t.visible = false;
       for (const bm of b.handle.beamMeshes) bm.visible = false;
+      if (b.handle.specialLane) b.handle.specialLane.visible = false;
+      if (b.handle.specialLaser) b.handle.specialLaser.visible = false;
+      if (b.handle.specialRing) b.handle.specialRing.visible = false;
       // Clear enemy bullets on boss kill for fair celebration
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         if (!this.projectiles[i].fromPlayer) {
