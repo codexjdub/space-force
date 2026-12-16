@@ -2,6 +2,7 @@ import type { ShipId, StageTheme } from '../types';
 import type {
   CanvasAstronautView,
   CanvasBossView,
+  CanvasDroneView,
   CanvasEnemyView,
   CanvasPickupView,
   CanvasRenderState,
@@ -826,6 +827,7 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
 
       if (state.playerVisible) this.drawPlayer(g, state);
+      for (const d of state.drones) this.drawDrone(g, d, state.time);
 
       this.drawProjectiles(g, state);
       this.drawParticles(g, state);
@@ -1288,7 +1290,25 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       pxPoly(g, [[cx + off - 3, cy + 44], [cx + off, cy + 44 + Math.round(flameH * 0.65)], [cx + off + 3, cy + 44]], colB);
     }
 
+    // 7a. Back-arc equipped Wingman Drones orbiting behind the parked starfighter
+    const droneCount = state.drones.length;
+    const drawHangarDrones = (frontPass: boolean) => {
+      for (let i = 0; i < droneCount; i++) {
+        const d = state.drones[i];
+        const a = state.time * 1.35 + (droneCount > 1 ? (i / droneCount) * Math.PI * 2 : 0.35);
+        const isFront = Math.sin(a) >= 0;
+        if (isFront !== frontPass) continue;
+        const dx = Math.round(cx + Math.cos(a) * 74);
+        const dy = Math.round(cy + Math.sin(a) * 22);
+        this.drawDroneAt(g, d.id, dx, dy, true, 0, state.time, 2);
+      }
+    };
+    if (droneCount > 0) drawHangarDrones(false);
+
     g.drawImage(sprite, Math.round(cx - sw / 2), Math.round(cy - sh / 2), sw, sh);
+
+    // 7b. Front-arc equipped Wingman Drones orbiting in front of the parked starfighter
+    if (droneCount > 0) drawHangarDrones(true);
 
     // 8. Saturn Tactical Amber Corner Targeting Brackets + Crosshair Ticks
     const bx = 76;
@@ -1355,6 +1375,107 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       g.stroke();
       g.fillStyle = 'rgba(56, 189, 248, 0.16)';
       g.fill();
+    }
+  }
+
+  private drawDrone(g: CanvasRenderingContext2D, d: CanvasDroneView, time: number): void {
+    const p = this.worldToBuf(d.x, d.z);
+    this.drawDroneAt(g, d.id, p.x, p.y, d.ready, d.flash, time, 1);
+  }
+
+  private drawDroneAt(
+    g: CanvasRenderingContext2D,
+    id: CanvasDroneView['id'],
+    x: number,
+    y: number,
+    ready: boolean,
+    flash: number,
+    time: number,
+    scale: number
+  ): void {
+    const s = scale;
+    const pulse = Math.sin(time * 9) * 0.5 + 0.5;
+
+    // Subtle field ring under drone
+    if (id === 'aegis') {
+      const ringR = Math.round((ready ? 11 : 8) * s);
+      g.save();
+      if (!ready) g.setLineDash([2 * s, 2 * s]);
+      g.strokeStyle =
+        flash > 0.2
+          ? '#ffffff'
+          : ready
+            ? `rgba(56, 189, 248, ${(0.55 + pulse * 0.35).toFixed(2)})`
+            : 'rgba(56, 189, 248, 0.25)';
+      g.lineWidth = Math.max(1, Math.round(1.5 * s));
+      g.beginPath();
+      g.arc(x, y, ringR, 0, Math.PI * 2);
+      g.stroke();
+      if (ready) {
+        g.fillStyle = flash > 0.2 ? 'rgba(186, 230, 253, 0.35)' : 'rgba(56, 189, 248, 0.12)';
+        g.fill();
+      }
+      g.restore();
+
+      // Armored hex-octagonal shield emitter pod
+      g.fillStyle = '#090d16';
+      g.fillRect(x - 6 * s, y - 5 * s, 12 * s, 10 * s);
+      g.fillRect(x - 4 * s, y - 7 * s, 8 * s, 14 * s);
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(x - 5 * s, y - 4 * s, 10 * s, 8 * s);
+      g.fillRect(x - 3 * s, y - 6 * s, 6 * s, 12 * s);
+      g.fillStyle = '#0284c7';
+      g.fillRect(x - 4 * s, y - 3 * s, 8 * s, 6 * s);
+      g.fillStyle = flash > 0.2 ? '#ffffff' : ready ? '#7dd3fc' : '#334155';
+      g.fillRect(x - 2 * s, y - 2 * s, 4 * s, 4 * s);
+    } else if (id === 'flak') {
+      // Swept orange/gunmetal twin-barrel interceptor gunpod
+      g.fillStyle = '#090d16';
+      g.fillRect(x - 7 * s, y - 2 * s, 14 * s, 7 * s);
+      g.fillRect(x - 4 * s, y - 7 * s, 8 * s, 12 * s);
+      // Twin forward barrels
+      g.fillStyle = '#e2e8f0';
+      g.fillRect(x - 3 * s, y - 7 * s, 2 * s, 5 * s);
+      g.fillRect(x + 1 * s, y - 7 * s, 2 * s, 5 * s);
+      // Swept wings
+      g.fillStyle = '#64748b';
+      g.fillRect(x - 6 * s, y - 1 * s, 12 * s, 5 * s);
+      g.fillStyle = '#ea580c';
+      g.fillRect(x - 4 * s, y - 3 * s, 8 * s, 6 * s);
+      g.fillStyle = flash > 0.2 ? '#ffffff' : '#fbbf24';
+      g.fillRect(x - 2 * s, y - 2 * s, 4 * s, 3 * s);
+      // Muzzle flash on shot
+      if (flash > 0.35) {
+        g.fillStyle = '#fef08a';
+        g.fillRect(x - 4 * s, y - 10 * s, 3 * s, 3 * s);
+        g.fillRect(x + 1 * s, y - 10 * s, 3 * s, 3 * s);
+      }
+      // Micro engine glow
+      g.fillStyle = '#f97316';
+      g.fillRect(x - 1 * s, y + 4 * s, 2 * s, (2 + (Math.floor(time * 24) % 2)) * s);
+    } else {
+      // Salvage Collector: golden magnet attractor saucer
+      const ringR = Math.round((9 + pulse * 2.5) * s);
+      g.strokeStyle = flash > 0.2 ? '#ffffff' : 'rgba(250, 204, 21, 0.45)';
+      g.lineWidth = Math.max(1, s);
+      g.beginPath();
+      g.arc(x, y, ringR, 0, Math.PI * 2);
+      g.stroke();
+
+      g.fillStyle = '#090d16';
+      g.fillRect(x - 6 * s, y - 5 * s, 12 * s, 10 * s);
+      g.fillStyle = '#475569';
+      g.fillRect(x - 5 * s, y - 4 * s, 10 * s, 8 * s);
+      // Golden magnet prongs
+      g.fillStyle = '#f59e0b';
+      g.fillRect(x - 5 * s, y - 6 * s, 3 * s, 6 * s);
+      g.fillRect(x + 2 * s, y - 6 * s, 3 * s, 6 * s);
+      g.fillStyle = '#fef08a';
+      g.fillRect(x - 5 * s, y - 6 * s, 3 * s, 2 * s);
+      g.fillRect(x + 2 * s, y - 6 * s, 3 * s, 2 * s);
+      // Core crystal
+      g.fillStyle = flash > 0.2 ? '#ffffff' : '#facc15';
+      g.fillRect(x - 2 * s, y - 1 * s, 4 * s, 4 * s);
     }
   }
 
@@ -2013,6 +2134,13 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
           g.fillRect(p.x - 2, p.y - 6, 4, 11);
           g.fillStyle = '#ffffff';
           g.fillRect(p.x - 1, p.y - 5, 2, 7);
+        } else if (pr.kind === 'flak') {
+          g.fillStyle = 'rgba(249, 115, 22, 0.5)';
+          g.fillRect(p.x - 3, p.y - 6, 6, 12);
+          g.fillStyle = '#fb923c';
+          g.fillRect(p.x - 2, p.y - 5, 4, 9);
+          g.fillStyle = '#fef08a';
+          g.fillRect(p.x - 1, p.y - 4, 2, 6);
         } else {
           g.fillStyle = pr.kind === 'overdrive' ? 'rgba(56, 189, 248, 0.5)' : 'rgba(14, 165, 233, 0.38)';
           g.fillRect(p.x - 4, p.y - 10, 8, 20);

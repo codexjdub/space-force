@@ -1,10 +1,30 @@
-import type { ControlMode, DifficultyId, SaveData, ShipId, StageDef } from '../types';
-import type { EngineCallbacks } from './engine';
+import type { ControlMode, DifficultyId, DroneId, HudSnapshot, MissionResult, SaveData, ShipId, StageDef } from '../types';
 import type { EnemyKind, PickupKind } from './models';
+
+export type GamepadMenuAction =
+  | 'pause'
+  | 'confirm'
+  | 'back'
+  | 'prevTab'
+  | 'nextTab'
+  | 'navUp'
+  | 'navDown'
+  | 'navLeft'
+  | 'navRight';
+
+export interface EngineCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onMissionEnd: (result: MissionResult) => void;
+  onBossWarning: (bossName: string, bossSubtitle: string) => void;
+  onCallout: (text: string, screenX: number, screenY: number, variant?: 'gold' | 'cyan' | 'green' | 'red') => void;
+  onGamepadChange?: (connected: boolean, name: string) => void;
+  onGamepadMenuAction?: (action: GamepadMenuAction) => void;
+}
 
 export interface IGameEngine {
   setControlMode(mode: ControlMode): void;
   setHangarPreview(shipId: ShipId, stageId: number): void;
+  syncDrones(save: SaveData): void;
   enterHangar(shipId: ShipId, stageId: number): void;
   startMission(stageId: number, difficulty: DifficultyId, save: SaveData): void;
   setPaused(paused: boolean): void;
@@ -15,13 +35,23 @@ export interface IGameEngine {
   dispose(): void;
 }
 
+export interface CanvasDroneView {
+  id: DroneId;
+  x: number;
+  z: number;
+  /** True when ready to intercept / fire / pull; false while Aegis is recharging. */
+  ready: boolean;
+  /** 0..1 visual pulse when the drone triggers. */
+  flash: number;
+}
+
 export interface CanvasProjectileView {
   x: number;
   z: number;
   vx: number;
   vz: number;
   fromPlayer: boolean;
-  kind: 'main' | 'overdrive' | 'wing' | 'missile' | 'enemy' | 'enemyHeavy';
+  kind: 'main' | 'overdrive' | 'wing' | 'flak' | 'missile' | 'enemy' | 'enemyHeavy';
   age: number;
 }
 
@@ -132,6 +162,7 @@ export interface CanvasRenderState {
   astronauts: CanvasAstronautView[];
   pickups: CanvasPickupView[];
   particles: CanvasParticleView[];
+  drones: CanvasDroneView[];
 }
 
 export interface ICanvasStyleRenderer {
@@ -140,5 +171,3 @@ export interface ICanvasStyleRenderer {
   worldToScreen(wx: number, wz: number, width: number, height: number): { sx: number; sy: number };
   screenToWorld(sx: number, sy: number, width: number, height: number): { wx: number; wz: number };
 }
-
-export type { EngineCallbacks };

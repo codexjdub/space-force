@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getShipDef, type ShipId } from '../types';
+import { getShipDef, type DroneId, type ShipId } from '../types';
 
 export interface PlayerModelHandle {
   group: THREE.Group;
@@ -1074,3 +1074,109 @@ export function createPickupMesh(kind: PickupKind): THREE.Group {
 
   return group;
 }
+
+export interface DroneModelHandle {
+  group: THREE.Group;
+  spinPart: THREE.Object3D;
+  fieldRing: THREE.Mesh;
+  coreMat: THREE.MeshStandardMaterial;
+}
+
+export function createDroneModel(id: DroneId): DroneModelHandle {
+  const group = new THREE.Group();
+  const hullMat = makeMetallic(0xe2e8f0, 0.28, 0.78);
+  const darkMat = makeMetallic(0x334155, 0.4, 0.72);
+  const spinPart = new THREE.Group();
+  group.add(spinPart);
+
+  let coreColor = 0x38bdf8;
+  let ringColor = 0x38bdf8;
+  let ringRadius = 0.72;
+
+  if (id === 'aegis') {
+    coreColor = 0x38bdf8;
+    ringColor = 0x38bdf8;
+    ringRadius = 0.82;
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.22, 6), hullMat);
+    group.add(body);
+
+    const trim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.26, 6), darkMat);
+    group.add(trim);
+
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const vane = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.34), makeMetallic(0x0284c7, 0.3, 0.76));
+      vane.position.set(Math.sin(a) * 0.44, 0, Math.cos(a) * 0.44);
+      vane.rotation.y = a;
+      spinPart.add(vane);
+    }
+  } else if (id === 'flak') {
+    coreColor = 0xf97316;
+    ringColor = 0xfb923c;
+    ringRadius = 0.56;
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.62), darkMat);
+    group.add(chassis);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.34), makeMetallic(0xea580c, 0.28, 0.72));
+    canopy.position.set(0, 0.12, -0.04);
+    group.add(canopy);
+
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.36), hullMat);
+      wing.position.set(side * 0.34, 0, 0.06);
+      wing.rotation.z = side * -0.18;
+      group.add(wing);
+
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.56, 6), makeMetallic(0xcbd5e1, 0.22, 0.85));
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(side * 0.18, 0.02, -0.46);
+      group.add(barrel);
+    }
+
+    const radar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.06, 0.08), makeGlow(0xfbbf24, 1.5));
+    radar.position.set(0, 0.22, 0.12);
+    spinPart.add(radar);
+  } else {
+    // salvage collector drone
+    coreColor = 0xfacc15;
+    ringColor = 0xfde047;
+    ringRadius = 0.78;
+
+    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.2, 8), makeMetallic(0x475569, 0.34, 0.76));
+    group.add(saucer);
+
+    const goldBand = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 16), makeMetallic(0xeab308, 0.26, 0.82));
+    goldBand.rotation.x = Math.PI / 2;
+    group.add(goldBand);
+
+    for (const side of [-1, 1]) {
+      const prong = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.42), makeMetallic(0xf59e0b, 0.28, 0.8));
+      prong.position.set(side * 0.38, 0, -0.22);
+      prong.rotation.y = side * 0.25;
+      spinPart.add(prong);
+    }
+  }
+
+  const coreMat = makeGlow(coreColor, 1.9);
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), coreMat);
+  core.position.y = 0.16;
+  group.add(core);
+
+  const fieldRing = new THREE.Mesh(
+    new THREE.RingGeometry(ringRadius - 0.1, ringRadius, 22),
+    new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: id === 'aegis' ? 0.55 : 0.34,
+      side: THREE.DoubleSide,
+    })
+  );
+  fieldRing.rotation.x = -Math.PI / 2;
+  fieldRing.position.y = -0.04;
+  group.add(fieldRing);
+
+  return { group, spinPart, fieldRing, coreMat };
+}
+

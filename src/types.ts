@@ -44,6 +44,23 @@ export interface EndlessScoreEntry {
   date: string;
 }
 
+export type DroneId = 'aegis' | 'flak' | 'salvage';
+
+export interface DroneDef {
+  id: DroneId;
+  name: string;
+  role: string;
+  description: string;
+  maxLevel: number;
+  /** Star cost to reach each level: index 0 = unlock (Lv.1), index 1 = Lv.2, ... */
+  levelCosts: number[];
+  accent: string;
+  formatStat: (level: number) => string;
+}
+
+/** Maximum number of wingman drones that can orbit the ship at once. */
+export const MAX_EQUIPPED_DRONES = 2;
+
 export interface UpgradeDef {
   key: UpgradeKey;
   name: string;
@@ -113,6 +130,10 @@ export interface SaveData {
   endlessBestWave: number;
   endlessScores: EndlessScoreEntry[];
   upgrades: Record<UpgradeKey, number>;
+  /** Wingman drone levels (0 = not owned). */
+  drones: Record<DroneId, number>;
+  /** Equipped wingman drones (max MAX_EQUIPPED_DRONES). */
+  equippedDrones: DroneId[];
   stageMedals: Record<number, Record<DifficultyId, StageMedals>>;
   soundEnabled: boolean;
   musicEnabled: boolean;
@@ -350,6 +371,57 @@ export const UPGRADES: UpgradeDef[] = [
 ];
 
 export const ENDLESS_STAGE_ID = 0;
+
+/** Per-level combat tuning for wingman drones (index = level - 1). */
+export const DRONE_TUNING = {
+  aegis: { blockRadius: [1.0, 1.15, 1.3], cooldown: [1.1, 0.8, 0.55] },
+  flak: { interval: [0.62, 0.48, 0.36], damage: [7, 10, 14], range: 10.5 },
+  salvage: { pullRadius: [2.6, 3.3, 4.1], collectRadius: [0.9, 1.05, 1.2] },
+} as const;
+
+export const DRONES: DroneDef[] = [
+  {
+    id: 'aegis',
+    name: 'AEGIS SHIELD DRONE',
+    role: 'Bullet Interceptor',
+    description: 'Orbits your ship and vaporizes incoming enemy bullets that cross its path, then recharges.',
+    maxLevel: 3,
+    levelCosts: [300, 380, 520],
+    accent: '#38bdf8',
+    formatStat: (lvl) =>
+      lvl === 0
+        ? 'Offline'
+        : `Blocks 1 shot / ${DRONE_TUNING.aegis.cooldown[lvl - 1].toFixed(2)}s · ${DRONE_TUNING.aegis.blockRadius[lvl - 1].toFixed(2)}m field`,
+  },
+  {
+    id: 'flak',
+    name: 'FLAK INTERCEPTOR',
+    role: 'Auto-Targeting Gunner',
+    description: 'Locks on to the nearest hostile and fires twin flak bolts, shredding light craft and turrets.',
+    maxLevel: 3,
+    levelCosts: [260, 340, 480],
+    accent: '#f97316',
+    formatStat: (lvl) =>
+      lvl === 0
+        ? 'Offline'
+        : `${DRONE_TUNING.flak.damage[lvl - 1]} DMG x2 · every ${DRONE_TUNING.flak.interval[lvl - 1].toFixed(2)}s`,
+  },
+  {
+    id: 'salvage',
+    name: 'SALVAGE COLLECTOR',
+    role: 'Star Harvester',
+    description: 'Sweeps the battlefield beside you, magnetizing nearby stars and scooping them up on contact.',
+    maxLevel: 3,
+    levelCosts: [200, 280, 400],
+    accent: '#facc15',
+    formatStat: (lvl) =>
+      lvl === 0 ? 'Offline' : `${DRONE_TUNING.salvage.pullRadius[lvl - 1].toFixed(1)}m star pull field`,
+  },
+];
+
+export function getDroneDef(id: DroneId): DroneDef {
+  return DRONES.find((d) => d.id === id) ?? DRONES[0];
+}
 
 export const PILOT_CARDS: PilotCardDef[] = [
   {

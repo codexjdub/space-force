@@ -1,16 +1,20 @@
 import {
   DIFFICULTIES,
+  DRONES,
   ENDLESS_STAGE_DEF,
   ENDLESS_STAGE_ID,
+  MAX_EQUIPPED_DRONES,
   PILOT_CARDS,
   SHIPS,
   STAGES,
   UPGRADES,
+  getDroneDef,
   getPilotCardDef,
   getShipDef,
   getStageDef,
   getUpgradeCost,
   type DifficultyId,
+  type DroneId,
   type HudSnapshot,
   type MissionResult,
   type SaveData,
@@ -19,21 +23,23 @@ import {
   type VisualStyle,
 } from '../types';
 import {
+  buyDroneLevel,
   buyUpgrade,
   checkMedalShipUnlocks,
   computePlayerStats,
   countMedals,
+  getDroneNextCost,
   getTotalMedals,
   isDifficultyUnlocked,
   isStageUnlocked,
   persistSave,
+  toggleDroneEquip,
   unlockOrSelectShip,
 } from '../save';
 import { SoundEngine } from '../audio';
-import { SpaceForceEngine, type GamepadMenuAction } from '../game/engine';
 import { CanvasArcadeEngine } from '../game/canvasEngine';
 import { GamepadManager } from '../game/gamepad';
-import type { EngineCallbacks, IGameEngine } from '../game/engineInterface';
+import type { EngineCallbacks, GamepadMenuAction, IGameEngine } from '../game/engineInterface';
 
 type HangarTab = 'missions' | 'hangar' | 'cards' | 'shipyard';
 type ScreenState = 'hangar' | 'hud' | 'paused' | 'debrief';
@@ -60,6 +66,12 @@ const PIXEL_UPGRADE_ICONS: Record<UpgradeKey, string> = {
   megaBomb: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="9" y="1" width="2" height="2" fill="#facc15"/><rect x="11" y="2" width="2" height="2" fill="#f97316"/><rect x="6" y="3" width="4" height="2" fill="#64748b"/><rect x="4" y="5" width="8" height="8" fill="#334155"/><rect x="3" y="6" width="10" height="6" fill="#1e293b"/><rect x="5" y="6" width="3" height="2" fill="#94a3b8"/><rect x="6" y="8" width="4" height="3" fill="#f59e0b"/><rect x="7" y="9" width="2" height="1" fill="#fef08a"/></svg>`,
 };
 
+const PIXEL_DRONE_ICONS: Record<DroneId, string> = {
+  aegis: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="4" y="1" width="8" height="2" fill="#38bdf8"/><rect x="2" y="3" width="12" height="10" fill="#0284c7"/><rect x="4" y="4" width="8" height="8" fill="#cbd5e1"/><rect x="5" y="5" width="6" height="6" fill="#0ea5e9"/><rect x="7" y="6" width="2" height="4" fill="#ffffff"/><rect x="4" y="13" width="8" height="2" fill="#38bdf8"/></svg>`,
+  flak: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="4" y="1" width="2" height="5" fill="#e2e8f0"/><rect x="10" y="1" width="2" height="5" fill="#e2e8f0"/><rect x="2" y="6" width="12" height="5" fill="#64748b"/><rect x="4" y="5" width="8" height="6" fill="#ea580c"/><rect x="6" y="6" width="4" height="3" fill="#fbbf24"/><rect x="7" y="11" width="2" height="3" fill="#f97316"/><rect x="7" y="13" width="2" height="2" fill="#fef08a"/></svg>`,
+  salvage: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="2" width="3" height="6" fill="#f59e0b"/><rect x="11" y="2" width="3" height="6" fill="#f59e0b"/><rect x="2" y="2" width="3" height="2" fill="#fef08a"/><rect x="11" y="2" width="3" height="2" fill="#fef08a"/><rect x="3" y="6" width="10" height="6" fill="#475569"/><rect x="4" y="7" width="8" height="4" fill="#eab308"/><rect x="6" y="8" width="4" height="2" fill="#fef9c3"/><rect x="5" y="12" width="6" height="2" fill="#facc15"/></svg>`,
+};
+
 export class SpaceForceUI {
   private readonly uiRoot: HTMLElement;
   private readonly fxLayer: HTMLElement;
@@ -67,7 +79,10 @@ export class SpaceForceUI {
   private readonly audio: SoundEngine;
   private readonly gamepad: GamepadManager;
   private canvas: HTMLCanvasElement;
-  private engine!: IGameEngine;
+  private engine: IGameEngine | null = null;
+  private mountToken = 0;
+  private pendingEngineLoad: Promise<void> | null = null;
+  private preMountGamepadRaf = 0;
 
   private screen: ScreenState = 'hangar';
   private activeTab: HangarTab = 'missions';
@@ -196,29 +211,88 @@ export class SpaceForceUI {
     };
   }
 
-  private mountEngine(style: VisualStyle, replaceCanvas = true): void {
-    if (this.engine) {
-      this.engine.dispose();
+  private stopPreMountGamepadPoll(): void {
+    if (this.preMountGamepadRaf) {
+      cancelAnimationFrame(this.preMountGamepadRaf);
+      this.preMountGamepadRaf = 0;
     }
+  }
 
-    if (replaceCanvas && this.canvas.parentElement) {
+  private startPreMountGamepadPoll(): void {
+    if (this.preMountGamepadRaf || this.engine) return;
+    const step = () => {
+      if (this.engine) {
+        this.preMountGamepadRaf = 0;
+        return;
+      }
+      const gp = this.gamepad.poll();
+      if (gp.connected) {
+        if (gp.anyInput) this.audio.unlock();
+        if (gp.pausePressed) this.handleGamepadMenuAction('pause');
+        else if (gp.confirmPressed) this.handleGamepadMenuAction('confirm');
+        else if (gp.backPressed) this.handleGamepadMenuAction('back');
+        else if (gp.prevTabPressed) this.handleGamepadMenuAction('prevTab');
+        else if (gp.nextTabPressed) this.handleGamepadMenuAction('nextTab');
+        else if (gp.navUpPressed) this.handleGamepadMenuAction('navUp');
+        else if (gp.navDownPressed) this.handleGamepadMenuAction('navDown');
+        else if (gp.navLeftPressed) this.handleGamepadMenuAction('navLeft');
+        else if (gp.navRightPressed) this.handleGamepadMenuAction('navRight');
+      }
+      this.preMountGamepadRaf = requestAnimationFrame(step);
+    };
+    this.preMountGamepadRaf = requestAnimationFrame(step);
+  }
+
+  private replaceCanvasElement(): void {
+    if (this.canvas.parentElement) {
       const fresh = document.createElement('canvas');
       fresh.id = 'game-canvas';
       this.canvas.parentElement.replaceChild(fresh, this.canvas);
       this.canvas = fresh;
     }
+  }
 
+  private mountEngine(style: VisualStyle, replaceCanvas = true): void {
+    const token = ++this.mountToken;
     document.body.dataset.theme = style;
     this.audio.setVisualStyle(style);
     const callbacks = this.buildEngineCallbacks();
 
-    if (style === '3d') {
-      this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
-    } else {
+    if (style === 'pixel') {
+      this.stopPreMountGamepadPoll();
+      this.pendingEngineLoad = null;
+      if (this.engine) {
+        this.engine.dispose();
+        this.engine = null;
+      }
+      if (replaceCanvas) this.replaceCanvasElement();
       this.engine = new CanvasArcadeEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
+      this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
+      return;
     }
 
-    this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
+    // Dynamically import Three.js + 3D engine only when 3D SCI-FI is requested
+    if (!this.engine) {
+      this.startPreMountGamepadPoll();
+    }
+    const loadPromise = import('../game/engine').then(({ SpaceForceEngine }) => {
+      if (token !== this.mountToken) return;
+      this.stopPreMountGamepadPoll();
+      if (this.engine) {
+        this.engine.dispose();
+        this.engine = null;
+      }
+      if (replaceCanvas) this.replaceCanvasElement();
+      this.engine = new SpaceForceEngine(this.canvas, this.save, this.audio, callbacks, this.gamepad);
+      if (this.screen === 'hangar') {
+        this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
+      }
+    });
+    this.pendingEngineLoad = loadPromise.finally(() => {
+      if (this.pendingEngineLoad === loadPromise) {
+        this.pendingEngineLoad = null;
+      }
+    });
   }
 
   private switchVisualStyle(style: VisualStyle): void {
@@ -239,6 +313,8 @@ export class SpaceForceUI {
     if (el.dataset.stage) return `stage:${el.dataset.stage}`;
     if (el.dataset.diff) return `diff:${el.dataset.diff}`;
     if (el.dataset.upgrade) return `upgrade:${el.dataset.upgrade}`;
+    if (el.dataset.droneEquip) return `droneEquip:${el.dataset.droneEquip}`;
+    if (el.dataset.droneBuy) return `droneBuy:${el.dataset.droneBuy}`;
     if (el.dataset.card) return `card:${el.dataset.card}`;
     if (el.dataset.previewShip) return `ship:${el.dataset.previewShip}`;
     return el.textContent?.trim().slice(0, 24) ?? 'item';
@@ -295,6 +371,12 @@ export class SpaceForceUI {
       pushRow(Array.from(this.uiRoot.querySelectorAll<HTMLElement>('[data-diff]')));
     } else if (this.activeTab === 'hangar') {
       this.uiRoot.querySelectorAll<HTMLElement>('[data-upgrade]').forEach((el) => pushRow([el]));
+      this.uiRoot.querySelectorAll<HTMLElement>('.drone-item').forEach((item) => {
+        pushRow([
+          item.querySelector<HTMLElement>('[data-drone-equip]'),
+          item.querySelector<HTMLElement>('[data-drone-buy]'),
+        ]);
+      });
     } else if (this.activeTab === 'cards') {
       this.uiRoot.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => pushRow([el]));
     } else if (this.activeTab === 'shipyard') {
@@ -346,7 +428,7 @@ export class SpaceForceUI {
     }
 
     if (target.dataset.previewShip) {
-      this.engine.setHangarPreview(target.dataset.previewShip as ShipId, this.selectedStageId);
+      this.engine?.setHangarPreview(target.dataset.previewShip as ShipId, this.selectedStageId);
     }
   }
 
@@ -475,7 +557,7 @@ export class SpaceForceUI {
       const next = (idx + (action === 'nextTab' ? 1 : tabs.length - 1)) % tabs.length;
       this.activeTab = tabs[next];
       this.padFocusKey = `tab:${this.activeTab}`;
-      this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+      this.engine?.setHangarPreview(this.save.selectedShip, this.selectedStageId);
       this.render();
     } else if (action === 'confirm') {
       this.activatePadFocus();
@@ -528,12 +610,21 @@ export class SpaceForceUI {
     }
     this.screen = 'hud';
     this.render();
-    this.engine.startMission(this.selectedStageId, this.selectedDifficulty, this.save);
+    const startNow = () => {
+      if (this.screen === 'hud') {
+        this.engine?.startMission(this.selectedStageId, this.selectedDifficulty, this.save);
+      }
+    };
+    if (this.pendingEngineLoad) {
+      void this.pendingEngineLoad.then(startNow);
+    } else {
+      startNow();
+    }
   }
 
   private togglePause(pause: boolean): void {
     this.audio.playUiClick();
-    this.engine.setPaused(pause);
+    this.engine?.setPaused(pause);
     this.screen = pause ? 'paused' : 'hud';
     if (pause && this.gamepadConnected) {
       this.padNavActive = true;
@@ -553,7 +644,7 @@ export class SpaceForceUI {
       this.padNavActive = true;
       this.padFocusKey = `tab:${tab}`;
     }
-    this.engine.enterHangar(this.save.selectedShip, this.selectedStageId);
+    this.engine?.enterHangar(this.save.selectedShip, this.selectedStageId);
     this.render();
   }
 
@@ -663,6 +754,11 @@ export class SpaceForceUI {
             </div>
             <div class="viewport-caption-meta">
               Hull ${stats.maxHp} · ${stats.mainBarrels}x Plasma · Shield ${stats.shieldCharges} · Laser ${stats.laserCharges} · Bomb ${stats.bombCharges}
+              ${
+                this.save.equippedDrones.length > 0
+                  ? ` · Wingmen: ${this.save.equippedDrones.map((id) => getDroneDef(id).name.split(' ')[0]).join(' + ')}`
+                  : ''
+              }
             </div>
             <div class="controls-hint-row">
               ${
@@ -892,7 +988,7 @@ export class SpaceForceUI {
   }
 
   private buildHangarHtml(): string {
-    return UPGRADES.map((u) => {
+    const upgradesHtml = UPGRADES.map((u) => {
       const lvl = this.save.upgrades[u.key];
       const maxed = lvl >= u.maxLevel;
       const cost = getUpgradeCost(u, lvl);
@@ -926,6 +1022,59 @@ export class SpaceForceUI {
         </div>
       `;
     }).join('');
+
+    const dronesHtml = DRONES.map((d) => {
+      const lvl = this.save.drones[d.id] ?? 0;
+      const owned = lvl > 0;
+      const equipped = this.save.equippedDrones.includes(d.id);
+      const nextCost = getDroneNextCost(this.save, d.id);
+      const maxed = nextCost === null;
+      const affordable = nextCost !== null && this.save.stars >= nextCost;
+      const tone = d.id === 'aegis' ? 'emerald' : 'amber';
+      const segs = Array.from({ length: d.maxLevel }, (_, idx) =>
+        `<span class="level-seg ${idx < lvl ? 'filled' : ''}"></span>`
+      ).join('');
+
+      return `
+        <div class="upgrade-item drone-item ${equipped ? 'drone-equipped' : ''}" data-tone="${tone}" style="--drone-accent: ${d.accent}">
+          <div class="upgrade-top">
+            <div class="upgrade-head-left">
+              <div class="upgrade-icon-box drone-icon-box" aria-hidden="true">${PIXEL_DRONE_ICONS[d.id]}</div>
+              <div>
+                <div class="upgrade-name">${d.name}</div>
+                <div class="upgrade-stat">${d.role} · ${d.formatStat(lvl)}</div>
+                <div class="upgrade-desc">${d.description}</div>
+              </div>
+            </div>
+            <div class="drone-actions">
+              ${
+                owned
+                  ? `<button class="drone-equip-btn ${equipped ? 'equipped' : ''}" data-drone-equip="${d.id}">${equipped ? 'EQUIPPED' : 'EQUIP'}</button>`
+                  : ''
+              }
+              <button
+                class="upgrade-buy-btn ${maxed ? 'maxed' : ''}"
+                data-drone-buy="${d.id}"
+                data-tone="${tone}"
+                ${maxed || !affordable ? 'disabled' : ''}
+              >
+                ${maxed ? 'MAXED' : owned ? `LV.${lvl + 1} ★ ${nextCost}` : `★ ${nextCost}`}
+              </button>
+            </div>
+          </div>
+          <div class="level-bars">${segs}</div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      ${upgradesHtml}
+      <div class="hangar-section-head">
+        <span>WINGMAN DRONES</span>
+        <span class="drone-slot-pill">${this.save.equippedDrones.length} / ${MAX_EQUIPPED_DRONES} EQUIPPED</span>
+      </div>
+      ${dronesHtml}
+    `;
   }
 
   private buildShipyardHtml(): string {
@@ -997,7 +1146,7 @@ export class SpaceForceUI {
       this.audio.unlock();
       this.audio.playUiClick();
       this.save.controlMode = this.save.controlMode === 'follow' ? 'drag' : 'follow';
-      this.engine.setControlMode(this.save.controlMode);
+      this.engine?.setControlMode(this.save.controlMode);
       persistSave(this.save);
       this.renderHangar();
     });
@@ -1025,7 +1174,7 @@ export class SpaceForceUI {
         this.audio.unlock();
         this.audio.playUiClick();
         this.activeTab = btn.dataset.tab as HangarTab;
-        this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+        this.engine?.setHangarPreview(this.save.selectedShip, this.selectedStageId);
         this.renderHangar();
       });
     });
@@ -1039,7 +1188,7 @@ export class SpaceForceUI {
         if (!isDifficultyUnlocked(this.save, sid, this.selectedDifficulty)) {
           this.selectedDifficulty = 'normal';
         }
-        this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+        this.engine?.setHangarPreview(this.save.selectedShip, this.selectedStageId);
         this.renderHangar();
       });
     });
@@ -1064,11 +1213,36 @@ export class SpaceForceUI {
       });
     });
 
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-drone-buy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.unlock();
+        const id = btn.dataset.droneBuy as DroneId;
+        if (buyDroneLevel(this.save, id)) {
+          this.audio.playUpgradeBuy();
+          this.engine?.syncDrones(this.save);
+          this.renderHangar();
+        }
+      });
+    });
+
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-drone-equip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.unlock();
+        const id = btn.dataset.droneEquip as DroneId;
+        const res = toggleDroneEquip(this.save, id);
+        if (res !== 'locked') {
+          this.audio.playUiClick();
+          this.engine?.syncDrones(this.save);
+          this.renderHangar();
+        }
+      });
+    });
+
     this.uiRoot.querySelectorAll<HTMLElement>('[data-preview-ship]').forEach((card) => {
       card.addEventListener('click', () => {
         this.audio.unlock();
         const sid = card.dataset.previewShip as ShipId;
-        this.engine.setHangarPreview(sid, this.selectedStageId);
+        this.engine?.setHangarPreview(sid, this.selectedStageId);
       });
     });
 
@@ -1080,7 +1254,7 @@ export class SpaceForceUI {
         const res = unlockOrSelectShip(this.save, sid);
         if (res === 'unlocked') this.audio.playUpgradeBuy();
         else if (res === 'selected') this.audio.playUiClick();
-        this.engine.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+        this.engine?.setHangarPreview(this.save.selectedShip, this.selectedStageId);
         this.renderHangar();
       });
     });
@@ -1169,9 +1343,9 @@ export class SpaceForceUI {
     `;
 
     this.uiRoot.querySelector('#hud-pause-btn')?.addEventListener('click', () => this.togglePause(true));
-    this.uiRoot.querySelector('#btn-ability-shield')?.addEventListener('click', () => this.engine.activateShield());
-    this.uiRoot.querySelector('#btn-ability-laser')?.addEventListener('click', () => this.engine.activateLaser());
-    this.uiRoot.querySelector('#btn-ability-bomb')?.addEventListener('click', () => this.engine.activateMegaBomb());
+    this.uiRoot.querySelector('#btn-ability-shield')?.addEventListener('click', () => this.engine?.activateShield());
+    this.uiRoot.querySelector('#btn-ability-laser')?.addEventListener('click', () => this.engine?.activateLaser());
+    this.uiRoot.querySelector('#btn-ability-bomb')?.addEventListener('click', () => this.engine?.activateMegaBomb());
   }
 
   private updateHudDom(s: HudSnapshot): void {
@@ -1322,7 +1496,7 @@ export class SpaceForceUI {
     modal.querySelector('#pause-abort')?.addEventListener('click', () => this.returnToHangar('missions'));
     modal.querySelector('#pause-control-toggle')?.addEventListener('click', () => {
       this.save.controlMode = this.save.controlMode === 'follow' ? 'drag' : 'follow';
-      this.engine.setControlMode(this.save.controlMode);
+      this.engine?.setControlMode(this.save.controlMode);
       persistSave(this.save);
       this.render();
     });

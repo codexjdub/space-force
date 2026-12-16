@@ -1,6 +1,8 @@
 import {
   DIFFICULTIES,
+  DRONES,
   ENDLESS_STAGE_ID,
+  MAX_EQUIPPED_DRONES,
   PILOT_CARDS,
   SHIPS,
   STAGES,
@@ -8,6 +10,7 @@ import {
   getShipDef,
   getUpgradeCost,
   type DifficultyId,
+  type DroneId,
   type EndlessScoreEntry,
   type PilotCardId,
   type SaveData,
@@ -58,6 +61,8 @@ export function createDefaultSave(): SaveData {
       laser: 1,
       megaBomb: 1,
     },
+    drones: { aegis: 0, flak: 0, salvage: 0 },
+    equippedDrones: [],
     stageMedals: createDefaultStageMedals(),
     soundEnabled: true,
     musicEnabled: true,
@@ -113,6 +118,25 @@ export function loadSave(): SaveData {
           .slice(0, 5)
       : [];
 
+    const drones: Record<DroneId, number> = { ...defaults.drones };
+    if (parsed.drones && typeof parsed.drones === 'object') {
+      for (const d of DRONES) {
+        const raw = (parsed.drones as Partial<Record<DroneId, unknown>>)[d.id];
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+          drones[d.id] = Math.max(0, Math.min(d.maxLevel, Math.floor(raw)));
+        }
+      }
+    }
+    const equippedDrones: DroneId[] = Array.isArray(parsed.equippedDrones)
+      ? Array.from(
+          new Set(
+            parsed.equippedDrones.filter(
+              (id): id is DroneId => DRONES.some((d) => d.id === id) && drones[id as DroneId] > 0
+            )
+          )
+        ).slice(0, MAX_EQUIPPED_DRONES)
+      : [];
+
     return {
       stars: typeof parsed.stars === 'number' && Number.isFinite(parsed.stars) ? Math.max(0, Math.floor(parsed.stars)) : defaults.stars,
       highScore: typeof parsed.highScore === 'number' ? Math.max(0, Math.floor(parsed.highScore)) : 0,
@@ -130,6 +154,8 @@ export function loadSave(): SaveData {
         ...defaults.upgrades,
         ...(parsed.upgrades ?? {}),
       },
+      drones,
+      equippedDrones,
       stageMedals: mergedMedals,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : true,
@@ -248,6 +274,49 @@ export function buyUpgrade(save: SaveData, key: UpgradeKey): boolean {
   save.upgrades[key] = current + 1;
   persistSave(save);
   return true;
+}
+
+/** Star cost for the next level of a drone, or null when maxed. */
+export function getDroneNextCost(save: SaveData, id: DroneId): number | null {
+  const def = DRONES.find((d) => d.id === id);
+  if (!def) return null;
+  const lvl = save.drones[id] ?? 0;
+  if (lvl >= def.maxLevel) return null;
+  return def.levelCosts[lvl];
+}
+
+/** Buys (Lv.0 -> 1) or upgrades a wingman drone. Newly bought drones auto-equip if a slot is free. */
+export function buyDroneLevel(save: SaveData, id: DroneId): boolean {
+  const cost = getDroneNextCost(save, id);
+  if (cost === null || save.stars < cost) return false;
+  const wasOwned = save.drones[id] > 0;
+  save.stars -= cost;
+  save.drones[id] = save.drones[id] + 1;
+  if (!wasOwned && save.equippedDrones.length < MAX_EQUIPPED_DRONES && !save.equippedDrones.includes(id)) {
+    save.equippedDrones.push(id);
+  }
+  persistSave(save);
+  return true;
+}
+
+/**
+ * Toggles a drone in the wingman loadout. When both slots are full, equipping a new drone
+ * replaces the oldest equipped one so the player never hits a dead end.
+ */
+export function toggleDroneEquip(save: SaveData, id: DroneId): 'equipped' | 'unequipped' | 'locked' {
+  if ((save.drones[id] ?? 0) <= 0) return 'locked';
+  const idx = save.equippedDrones.indexOf(id);
+  if (idx !== -1) {
+    save.equippedDrones.splice(idx, 1);
+    persistSave(save);
+    return 'unequipped';
+  }
+  if (save.equippedDrones.length >= MAX_EQUIPPED_DRONES) {
+    save.equippedDrones.shift();
+  }
+  save.equippedDrones.push(id);
+  persistSave(save);
+  return 'equipped';
 }
 
 export function unlockOrSelectShip(save: SaveData, shipId: ShipId): 'selected' | 'unlocked' | 'locked' {

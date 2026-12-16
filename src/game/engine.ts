@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  DRONE_TUNING,
   ENDLESS_STAGE_ID,
   PILOT_CARDS,
   getDifficultyDef,
@@ -12,7 +13,6 @@ import {
   getStageDef,
   type ControlMode,
   type DifficultyId,
-  type HudSnapshot,
   type MissionResult,
   type PilotCardId,
   type SaveData,
@@ -33,18 +33,31 @@ import { SpaceEnvironment } from './environment';
 import {
   createAstronautModel,
   createBossModel,
+  createDroneModel,
   createEnemyModel,
   createPickupMesh,
   createPlayerShipModel,
   createStarMesh,
   type AstronautModelHandle,
   type BossModelHandle,
+  type DroneModelHandle,
   type EnemyKind,
   type PickupKind,
   type PlayerModelHandle,
 } from './models';
 import { buildEndlessWave, buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
 import { GamepadManager, type GamepadFrameState } from './gamepad';
+import {
+  buildDroneSquad,
+  droneLoadoutKey,
+  getFlakDamage,
+  salvageStarCheck,
+  tickFlakDrone,
+  tryAegisBlock,
+  updateDroneFormation,
+  type DroneUnit,
+} from './drones';
+import type { EngineCallbacks, GamepadMenuAction, IGameEngine } from './engineInterface';
 
 const ARENA_X = 8.4;
 const ARENA_Z_MIN = -10.5;
@@ -176,27 +189,9 @@ interface PendingSpawn {
   offsetX: number;
 }
 
-export type GamepadMenuAction =
-  | 'pause'
-  | 'confirm'
-  | 'back'
-  | 'prevTab'
-  | 'nextTab'
-  | 'navUp'
-  | 'navDown'
-  | 'navLeft'
-  | 'navRight';
+export type { EngineCallbacks, GamepadMenuAction };
 
-export interface EngineCallbacks {
-  onHudUpdate: (snapshot: HudSnapshot) => void;
-  onMissionEnd: (result: MissionResult) => void;
-  onBossWarning: (bossName: string, bossSubtitle: string) => void;
-  onCallout: (text: string, screenX: number, screenY: number, variant?: 'gold' | 'cyan' | 'green' | 'red') => void;
-  onGamepadChange?: (connected: boolean, name: string) => void;
-  onGamepadMenuAction?: (action: GamepadMenuAction) => void;
-}
-
-export class SpaceForceEngine {
+export class SpaceForceEngine implements IGameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
@@ -286,12 +281,16 @@ export class SpaceForceEngine {
   private astronauts: AstronautEntity[] = [];
   private pickups: PickupEntity[] = [];
   private particles: Particle[] = [];
+  private drones: DroneUnit[] = [];
+  private droneHandles: DroneModelHandle[] = [];
+  private droneKey = '';
 
   // Shared geometries & materials for projectiles/particles
   private readonly playerBoltGeo = new THREE.CapsuleGeometry(0.09, 0.72, 4, 6);
   private readonly playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
   private readonly overdriveBoltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   private readonly wingBoltMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+  private readonly flakBoltMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
   private readonly missileGeo = new THREE.ConeGeometry(0.14, 0.65, 6);
   private readonly missileMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
   private readonly enemyOrbGeo = new THREE.SphereGeometry(0.24, 8, 8);
@@ -543,11 +542,34 @@ export class SpaceForceEngine {
     }
   }
 
+  public syncDrones(save: SaveData, forceRebuild = false): void {
+    this.saveRef = save;
+    const key = droneLoadoutKey(save);
+    if (!forceRebuild && key === this.droneKey && this.drones.length === this.droneHandles.length) {
+      return;
+    }
+    this.droneKey = key;
+    for (const h of this.droneHandles) {
+      this.worldGroup.remove(h.group);
+    }
+    this.droneHandles = [];
+    const ox = this.mode === 'hangar' ? 0 : this.playerX;
+    const oz = this.mode === 'hangar' ? 0 : this.playerZ;
+    this.drones = buildDroneSquad(save, ox, oz);
+    for (const d of this.drones) {
+      const handle = createDroneModel(d.id);
+      handle.group.position.set(d.x, 0.2, d.z);
+      this.worldGroup.add(handle.group);
+      this.droneHandles.push(handle);
+    }
+  }
+
   public enterHangar(shipId: ShipId, stageId: number): void {
     this.clearCombatEntities();
     this.mode = 'hangar';
     this.hangarBayGroup.visible = true;
     this.setHangarPreview(shipId, stageId);
+    this.syncDrones(this.saveRef, true);
     this.playerModel.group.visible = true;
     this.playerModel.shieldMesh.visible = false;
     this.playerModel.laserBeamGroup.visible = false;
@@ -568,6 +590,7 @@ export class SpaceForceEngine {
     this.maxHp = this.stats.maxHp;
     this.playerX = 0;
     this.playerZ = 5.6;
+    this.syncDrones(save, true);
     this.playerVx = 0;
     this.playerVz = 0;
     this.invulnTimer = 1.2;
@@ -953,6 +976,21 @@ export class SpaceForceEngine {
       t.scale.set(1, pulse, 1);
     }
 
+    // Orbit equipped 3D wingman drones around the parked starfighter in drydock
+    const droneCount = this.droneHandles.length;
+    for (let i = 0; i < droneCount; i++) {
+      const h = this.droneHandles[i];
+      const a = this.hangarTime * 1.45 + (droneCount > 1 ? (i / droneCount) * Math.PI * 2 : 0.4);
+      const dx = desktopOffset + Math.cos(a) * 2.15;
+      const dz = Math.sin(a) * 1.65;
+      const dy = 0.32 + Math.sin(this.hangarTime * 3.1 + i * 2) * 0.14;
+      h.group.visible = true;
+      h.group.position.set(dx, dy, dz);
+      h.group.rotation.y = -a + Math.PI / 2;
+      h.spinPart.rotation.y += dt * 2.4;
+      h.fieldRing.visible = true;
+    }
+
     // Heroic 3/4 drydock orbital camera
     const targetCamPos = new THREE.Vector3(desktopOffset + 3.6, 3.05, 6.2);
     this.camera.position.lerp(targetCamPos, Math.min(1, dt * 4));
@@ -972,6 +1010,7 @@ export class SpaceForceEngine {
     }
 
     this.updatePlayer(dt);
+    this.updateDrones(dt);
     this.processSpawnQueue();
     this.updateWeapons(dt);
     this.updateProjectiles(dt);
@@ -1114,6 +1153,58 @@ export class SpaceForceEngine {
       const pulse = 0.88 + Math.sin(this.missionTime * 48) * 0.16;
       this.playerModel.laserBeamGroup.scale.set(pulse, pulse, 1);
       this.applyLaserDamage(dt);
+    }
+  }
+
+  private updateDrones(dt: number): void {
+    if (this.drones.length === 0) return;
+    updateDroneFormation(this.drones, this.playerX, this.playerZ, this.missionTime, dt);
+    const flakRange = DRONE_TUNING.flak.range;
+
+    for (let i = 0; i < this.drones.length; i++) {
+      const d = this.drones[i];
+      const h = this.droneHandles[i];
+      if (h) {
+        h.group.visible = this.hp > 0;
+        h.group.position.set(d.x, 0.18 + Math.sin(this.missionTime * 5 + i * 2) * 0.1, d.z);
+        h.spinPart.rotation.y += dt * (d.id === 'salvage' ? 3.2 : 2.2);
+        const ready = d.cooldown <= 0;
+        h.fieldRing.visible = d.id !== 'aegis' || ready || d.flash > 0.05;
+        const ringScale = 1 + d.flash * 0.45 + Math.sin(this.missionTime * 7 + i) * 0.06;
+        h.fieldRing.scale.setScalar(ringScale);
+        h.coreMat.emissiveIntensity = 1.6 + d.flash * 2.2 + (ready ? 0.3 : -0.9);
+      }
+
+      if (this.missionEnding || d.id !== 'flak') continue;
+      if (!tickFlakDrone(d, dt)) continue;
+      const target = this.findNearestEnemyTarget(d.x, d.z);
+      if (!target) continue;
+      const dx = target.x - d.x;
+      const dz = target.z - d.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > flakRange + 3.5) continue;
+
+      const baseAngle = Math.atan2(dx, dz);
+      if (h) {
+        h.group.rotation.y = baseAngle - Math.PI;
+      }
+      const dmg = getFlakDamage(d);
+      const spd = 28;
+      for (const spread of [-0.075, 0.075]) {
+        const a = baseAngle + spread;
+        this.spawnProjectile({
+          x: d.x + Math.sin(a) * 0.35,
+          z: d.z + Math.cos(a) * 0.35,
+          vx: Math.sin(a) * spd,
+          vz: Math.cos(a) * spd,
+          damage: dmg,
+          radius: 0.22,
+          fromPlayer: true,
+          homing: false,
+          mesh: this.makeBoltMesh(this.flakBoltMat, 0.78, Math.atan2(Math.sin(a), -Math.cos(a))),
+        });
+      }
+      this.spawnSpark(d.x, d.z - 0.3, 0xfb923c, 2);
     }
   }
 
@@ -1567,11 +1658,19 @@ export class SpaceForceEngine {
           }
         }
       } else if (!remove && !p.fromPlayer && !this.missionEnding) {
-        const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
-        if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
-          this.damagePlayer(p.damage);
-          this.spawnSpark(p.x, p.z, 0xf97316, 4);
+        const blocker = tryAegisBlock(this.drones, p.x, p.z, p.radius);
+        if (blocker) {
+          this.spawnSpark(p.x, p.z, 0x38bdf8, 5);
+          this.spawnShockwave(blocker.x, blocker.z, 0x38bdf8, 5.5);
+          this.audio.playPlayerHit(true);
           remove = true;
+        } else {
+          const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
+          if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
+            this.damagePlayer(p.damage);
+            this.spawnSpark(p.x, p.z, 0xf97316, 4);
+            remove = true;
+          }
         }
       }
 
@@ -2333,7 +2432,8 @@ export class SpaceForceEngine {
       const dz = this.playerZ - s.z;
       const dist = Math.hypot(dx, dz);
 
-      if (!this.missionEnding && dist < magR) {
+      const salvageHit = !this.missionEnding ? salvageStarCheck(this.drones, s.x, s.z) : null;
+      if (!this.missionEnding && (dist < magR || salvageHit === 'pull')) {
         s.magnetized = true;
       }
 
@@ -2351,7 +2451,10 @@ export class SpaceForceEngine {
       s.mesh.position.set(s.x, 0.18 + Math.sin(s.age * 7) * 0.12, s.z);
       s.mesh.rotation.z += dt * 3.2;
 
-      if (!this.missionEnding && dist < 1.05) {
+      if (!this.missionEnding && (dist < 1.05 || salvageHit === 'collect')) {
+        if (salvageHit === 'collect') {
+          this.spawnSpark(s.x, s.z, 0xfacc15, 3);
+        }
         this.starsCollected += s.value;
         this.score += Math.round(25 * (this.isEndless ? this.getComboMult() : 1));
         this.audio.playStarPickup();

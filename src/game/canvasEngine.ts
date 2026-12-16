@@ -1,4 +1,5 @@
 import {
+  DRONE_TUNING,
   ENDLESS_STAGE_ID,
   PILOT_CARDS,
   getDifficultyDef,
@@ -26,6 +27,15 @@ import { SoundEngine } from '../audio';
 import { GamepadManager, type GamepadFrameState } from './gamepad';
 import { buildEndlessWave, buildStageScript, type MovementPattern, type WaveSpawnEvent } from './stages';
 import type { EnemyKind, PickupKind } from './models';
+import {
+  buildDroneSquad,
+  getFlakDamage,
+  salvageStarCheck,
+  tickFlakDrone,
+  tryAegisBlock,
+  updateDroneFormation,
+  type DroneUnit,
+} from './drones';
 import type {
   CanvasAstronautView,
   CanvasBossSubPartView,
@@ -205,6 +215,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private astronauts: Astronaut2D[] = [];
   private pickups: CanvasPickupView[] = [];
   private particles: CanvasParticleView[] = [];
+  private drones: DroneUnit[] = [];
 
   // Input state
   private keys = new Set<string>();
@@ -263,10 +274,16 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.stageTheme = getStageDef(stageId).theme;
   }
 
+  public syncDrones(save: SaveData): void {
+    this.saveRef = save;
+    this.drones = buildDroneSquad(save, this.playerX, this.playerZ);
+  }
+
   public enterHangar(shipId: ShipId, stageId: number): void {
     this.clearCombatEntities();
     this.mode = 'hangar';
     this.setHangarPreview(shipId, stageId);
+    this.syncDrones(this.saveRef);
     this.audio.setMusicMode('hangar');
   }
 
@@ -283,6 +300,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.maxHp = this.stats.maxHp;
     this.playerX = 0;
     this.playerZ = 5.6;
+    this.drones = buildDroneSquad(save, this.playerX, this.playerZ);
     this.playerVx = 0;
     this.playerVz = 0;
     this.invulnTimer = 1.2;
@@ -621,6 +639,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     }
 
     this.updatePlayer(dt);
+    this.updateDrones(dt);
     this.processSpawnQueue();
     this.updateWeapons(dt);
     this.updateProjectiles(dt);
@@ -707,6 +726,45 @@ export class CanvasArcadeEngine implements IGameEngine {
 
     if (this.laserTimer > 0) {
       this.applyLaserDamage(dt);
+    }
+  }
+
+  private updateDrones(dt: number): void {
+    if (this.drones.length === 0) return;
+    updateDroneFormation(this.drones, this.playerX, this.playerZ, this.missionTime, dt);
+    if (this.missionEnding) return;
+
+    const flakRange = DRONE_TUNING.flak.range;
+    for (const d of this.drones) {
+      if (d.id !== 'flak') continue;
+      if (!tickFlakDrone(d, dt)) continue;
+      const target = this.findNearestEnemyTarget(d.x, d.z);
+      if (!target) continue;
+      const dx = target.x - d.x;
+      const dz = target.z - d.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > flakRange + 3.5) continue;
+
+      const baseAngle = Math.atan2(dx, dz);
+      const dmg = getFlakDamage(d);
+      const spd = 28;
+      for (const spread of [-0.075, 0.075]) {
+        const a = baseAngle + spread;
+        this.projectiles.push({
+          x: d.x + Math.sin(a) * 0.35,
+          z: d.z + Math.cos(a) * 0.35,
+          vx: Math.sin(a) * spd,
+          vz: Math.cos(a) * spd,
+          damage: dmg,
+          radius: 0.22,
+          fromPlayer: true,
+          homing: false,
+          kind: 'flak',
+          age: 0,
+          life: 1.8,
+        });
+      }
+      this.spawnSparks(d.x, d.z - 0.3, '#fb923c', 2);
     }
   }
 
@@ -1097,11 +1155,19 @@ export class CanvasArcadeEngine implements IGameEngine {
           }
         }
       } else if (!remove && !p.fromPlayer && !this.missionEnding) {
-        const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
-        if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
-          this.damagePlayer(p.damage);
-          this.spawnSparks(p.x, p.z, '#f97316', 4);
+        const blocker = tryAegisBlock(this.drones, p.x, p.z, p.radius);
+        if (blocker) {
+          this.spawnSparks(p.x, p.z, '#38bdf8', 5);
+          this.spawnRing(blocker.x, blocker.z, '#38bdf8', 1.4);
+          this.audio.playPlayerHit(true);
           remove = true;
+        } else {
+          const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
+          if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
+            this.damagePlayer(p.damage);
+            this.spawnSparks(p.x, p.z, '#f97316', 4);
+            remove = true;
+          }
         }
       }
 
@@ -1757,7 +1823,8 @@ export class CanvasArcadeEngine implements IGameEngine {
       const dz = this.playerZ - s.z;
       const dist = Math.hypot(dx, dz);
 
-      if (!this.missionEnding && dist < magR) s.magnetized = true;
+      const salvageHit = !this.missionEnding ? salvageStarCheck(this.drones, s.x, s.z) : null;
+      if (!this.missionEnding && (dist < magR || salvageHit === 'pull')) s.magnetized = true;
 
       if (s.magnetized && !this.missionEnding) {
         const pull = 18 + s.age * 8;
@@ -1771,7 +1838,10 @@ export class CanvasArcadeEngine implements IGameEngine {
       s.x += s.vx * dt;
       s.z += s.vz * dt;
 
-      if (!this.missionEnding && dist < 1.05) {
+      if (!this.missionEnding && (dist < 1.05 || salvageHit === 'collect')) {
+        if (salvageHit === 'collect') {
+          this.spawnSparks(s.x, s.z, '#facc15', 3);
+        }
         this.starsCollected += s.value;
         this.score += Math.round(25 * (this.isEndless ? this.getComboMult() : 1));
         this.audio.playStarPickup();
@@ -2159,6 +2229,13 @@ export class CanvasArcadeEngine implements IGameEngine {
       astronauts: this.astronauts,
       pickups: this.pickups,
       particles: this.particles,
+      drones: this.drones.map((d) => ({
+        id: d.id,
+        x: d.x,
+        z: d.z,
+        ready: d.cooldown <= 0,
+        flash: d.flash,
+      })),
     };
 
     this.ctx.save();
