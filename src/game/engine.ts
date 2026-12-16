@@ -5,8 +5,10 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  COMBO_WINDOW_SEC,
   DRONE_TUNING,
   ENDLESS_STAGE_ID,
+  GRAZE_OVERDRIVE_THRESHOLD,
   PILOT_CARDS,
   getDifficultyDef,
   getPilotCardDef,
@@ -74,6 +76,7 @@ interface Projectile {
   fromPlayer: boolean;
   homing: boolean;
   life: number;
+  grazed?: boolean;
 }
 
 interface EnemyEntity {
@@ -268,6 +271,11 @@ export class SpaceForceEngine implements IGameEngine {
   private endlessWaveTimer = 0;
   private comboCount = 0;
   private comboTimer = 0;
+  private maxCombo = 0;
+  private grazeCount = 0;
+  private grazeMeter = 0;
+  private lastGrazeCalloutTime = -10;
+  private allRescuedAnnounced = false;
   private autoShieldUsed = false;
   private missionUnlockedCards: PilotCardId[] = [];
   private screenShake = 0;
@@ -573,6 +581,7 @@ export class SpaceForceEngine implements IGameEngine {
     this.playerModel.group.visible = true;
     this.playerModel.shieldMesh.visible = false;
     this.playerModel.laserBeamGroup.visible = false;
+    this.audio.stopAnnouncer();
     this.audio.setMusicMode('hangar');
   }
 
@@ -621,6 +630,11 @@ export class SpaceForceEngine implements IGameEngine {
     this.endlessWaveTimer = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.maxCombo = 0;
+    this.grazeCount = 0;
+    this.grazeMeter = 0;
+    this.lastGrazeCalloutTime = -10;
+    this.allRescuedAnnounced = false;
     this.autoShieldUsed = false;
     this.missionUnlockedCards = [];
     this.screenShake = 0;
@@ -645,6 +659,7 @@ export class SpaceForceEngine implements IGameEngine {
     this.mode = 'playing';
     this.audio.unlock();
     this.audio.setMusicMode('combat');
+    this.audio.announce('launch');
     this.emitHud();
   }
 
@@ -707,6 +722,7 @@ export class SpaceForceEngine implements IGameEngine {
   public setPaused(paused: boolean): void {
     if (this.mode !== 'playing' && this.mode !== 'paused') return;
     this.mode = paused ? 'paused' : 'playing';
+    if (paused) this.audio.stopAnnouncer();
   }
 
   public isPaused(): boolean {
@@ -718,6 +734,7 @@ export class SpaceForceEngine implements IGameEngine {
     this.shieldCharges--;
     this.shieldTimer = this.stats.shieldDuration;
     this.audio.playShieldActivate();
+    this.audio.announce('shield');
     this.emitWorldCallout('SHIELD ONLINE', this.playerX, this.playerZ - 1.2, 'cyan');
     this.emitHud();
     return true;
@@ -729,6 +746,7 @@ export class SpaceForceEngine implements IGameEngine {
     this.laserTimer = this.stats.laserDuration;
     this.laserDamageTick = 0;
     this.audio.playLaserActivate();
+    this.audio.announce('laser');
     this.emitWorldCallout('ORBITAL LASER', this.playerX, this.playerZ - 1.2, 'cyan');
     this.emitHud();
     return true;
@@ -738,6 +756,7 @@ export class SpaceForceEngine implements IGameEngine {
     if (this.mode !== 'playing' || this.bombCharges <= 0) return false;
     this.bombCharges--;
     this.audio.playMegaBomb();
+    this.audio.announce('bomb');
     this.gamepad.rumble(320, 0.9, 0.65);
     this.screenShake = Math.max(this.screenShake, 0.85);
     this.flashLight.color.setHex(0x38bdf8);
@@ -1384,6 +1403,7 @@ export class SpaceForceEngine implements IGameEngine {
       const bossStageId = this.isEndless ? this.endlessBossStageId : this.stageId;
       const stageDef = getStageDef(bossStageId);
       this.audio.playBossWarning();
+      this.audio.announce('bossWarning');
       this.callbacks.onBossWarning(
         stageDef.bossName,
         this.isEndless ? `WAVE ${this.endlessWave} BOSS RUSH` : stageDef.bossSubtitle
@@ -1666,10 +1686,14 @@ export class SpaceForceEngine implements IGameEngine {
           remove = true;
         } else {
           const playerHitR = this.shieldTimer > 0 ? 1.55 : 0.62;
-          if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) <= p.radius + playerHitR) {
+          const dist = Math.hypot(p.x - this.playerX, p.z - this.playerZ);
+          if (dist <= p.radius + playerHitR) {
             this.damagePlayer(p.damage);
             this.spawnSpark(p.x, p.z, 0xf97316, 4);
             remove = true;
+          } else if (!p.grazed && this.invulnTimer <= 0 && dist <= p.radius + playerHitR + 1.45) {
+            p.grazed = true;
+            this.onBulletGraze(p.x, p.z);
           }
         }
       }
@@ -1678,6 +1702,33 @@ export class SpaceForceEngine implements IGameEngine {
         this.worldGroup.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
+    }
+  }
+
+  private onBulletGraze(bx: number, bz: number): void {
+    this.grazeCount++;
+    this.grazeMeter++;
+    const bonus = Math.round(40 * this.getComboMult());
+    this.score += bonus;
+    if (this.comboCount > 0) {
+      this.comboTimer = Math.max(this.comboTimer, 2.8);
+    }
+    const mx = (this.playerX + bx) * 0.5;
+    const mz = (this.playerZ + bz) * 0.5;
+    this.spawnSpark(mx, mz, 0xbae6fd, 4);
+    this.audio.playGraze();
+
+    if (this.grazeMeter >= GRAZE_OVERDRIVE_THRESHOLD) {
+      this.grazeMeter = 0;
+      const dur = 4.5 * this.stats.overdriveDurationMult;
+      this.overdriveTimer = Math.max(this.overdriveTimer + 2.0, dur);
+      this.spawnShockwave(this.playerX, this.playerZ, 0x38bdf8, 9.5);
+      this.audio.playPowerupPickup();
+      this.audio.announce('overdrive');
+      this.emitWorldCallout('GRAZE OVERDRIVE!', this.playerX, this.playerZ - 1.3, 'gold');
+    } else if (this.missionTime - this.lastGrazeCalloutTime > 0.55) {
+      this.lastGrazeCalloutTime = this.missionTime;
+      this.emitWorldCallout(`GRAZE +${bonus}`, mx, mz - 0.5, 'cyan');
     }
   }
 
@@ -1884,10 +1935,11 @@ export class SpaceForceEngine implements IGameEngine {
       this.worldGroup.remove(e.mesh);
       this.enemiesKilled++;
       this.comboCount++;
-      this.comboTimer = 3.5;
+      this.maxCombo = Math.max(this.maxCombo, this.comboCount);
+      this.comboTimer = COMBO_WINDOW_SEC;
 
       const diff = getDifficultyDef(this.difficulty);
-      const comboMult = this.isEndless ? this.getComboMult() : 1.0;
+      const comboMult = this.getComboMult();
       this.score += Math.round(e.scoreValue * diff.scoreMult * comboMult);
 
       const big = e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier';
@@ -1966,8 +2018,11 @@ export class SpaceForceEngine implements IGameEngine {
         this.worldGroup.remove(b.handle.group);
         this.boss = null;
         this.enemiesKilled++;
+        this.comboCount++;
+        this.maxCombo = Math.max(this.maxCombo, this.comboCount);
+        this.comboTimer = COMBO_WINDOW_SEC;
         this.score += Math.round(
-          3500 * defeatedStageId * getDifficultyDef(this.difficulty).scoreMult * (this.isEndless ? this.getComboMult() : 1)
+          3500 * defeatedStageId * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult()
         );
 
         if (this.stats.hasSalvageRepair) {
@@ -2338,6 +2393,7 @@ export class SpaceForceEngine implements IGameEngine {
       b.phase = 2;
       this.spawnShockwave(b.x, b.z, 0xf43f5e, 14);
       this.audio.playBossWarning();
+      this.audio.announce('bossPhase2');
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.06);
       this.emitWorldCallout('BOSS PHASE 2!', b.x, b.z + 1.5, 'red');
     }
@@ -2456,7 +2512,7 @@ export class SpaceForceEngine implements IGameEngine {
           this.spawnSpark(s.x, s.z, 0xfacc15, 3);
         }
         this.starsCollected += s.value;
-        this.score += Math.round(25 * (this.isEndless ? this.getComboMult() : 1));
+        this.score += Math.round(25 * this.getComboMult());
         this.audio.playStarPickup();
         this.worldGroup.remove(s.mesh);
         this.stars.splice(i, 1);
@@ -2492,12 +2548,21 @@ export class SpaceForceEngine implements IGameEngine {
         if (a.progress >= 1) {
           a.rescued = true;
           this.astronautsRescued++;
-          this.score += Math.round(600 * getDifficultyDef(this.difficulty).scoreMult * (this.isEndless ? this.getComboMult() : 1));
+          this.score += Math.round(600 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
           this.starsCollected += 8;
           if (this.stats.hasSalvageRepair) {
             this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.18));
           }
           this.audio.playRescueComplete();
+          if (
+            !this.isEndless &&
+            !this.allRescuedAnnounced &&
+            this.astronautsTotal > 0 &&
+            this.astronautsRescued >= this.astronautsTotal
+          ) {
+            this.allRescuedAnnounced = true;
+            this.audio.announce('allRescued');
+          }
           this.spawnShockwave(a.x, a.z, 0x4ade80, 5.5);
           this.emitWorldCallout(
             this.stats.hasSalvageRepair ? 'RESCUED! +8★ +HEAL' : 'ASTRONAUT RESCUED! +8★',
@@ -2563,6 +2628,7 @@ export class SpaceForceEngine implements IGameEngine {
           }
         } else if (pk.kind === 'overdrive') {
           this.overdriveTimer = 7.5 * this.stats.overdriveDurationMult;
+          this.audio.announce('overdrive');
           this.emitWorldCallout('FIRE OVERDRIVE!', pk.x, pk.z, 'cyan');
         } else if (pk.kind === 'repair') {
           this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
@@ -2705,7 +2771,10 @@ export class SpaceForceEngine implements IGameEngine {
     this.missionEnding = true;
     this.mode = 'debrief';
     this.audio.setMusicMode('hangar');
-    if (victory) this.audio.playVictory();
+    if (victory) {
+      this.audio.playVictory();
+      this.audio.announce('victory');
+    }
 
     const diff = getDifficultyDef(this.difficulty);
     const totalEnemies = Math.max(1, this.enemiesSpawned);
@@ -2775,6 +2844,8 @@ export class SpaceForceEngine implements IGameEngine {
       isEndless: this.isEndless,
       endlessWave: this.isEndless ? this.endlessWave : undefined,
       unlockedCards: [...this.missionUnlockedCards],
+      grazeCount: this.grazeCount,
+      maxCombo: this.maxCombo,
     };
 
     // Short delay for explosion drama before showing debrief modal
@@ -2830,7 +2901,11 @@ export class SpaceForceEngine implements IGameEngine {
       difficulty: this.difficulty,
       isEndless: this.isEndless,
       endlessWave: this.isEndless ? this.endlessWave : undefined,
-      comboMult: this.isEndless ? this.getComboMult() : undefined,
+      comboCount: this.comboCount,
+      comboMult: this.getComboMult(),
+      comboTimerRatio: this.comboCount > 0 ? Math.max(0, Math.min(1, this.comboTimer / COMBO_WINDOW_SEC)) : 0,
+      grazeCount: this.grazeCount,
+      grazeMeterRatio: Math.max(0, Math.min(1, this.grazeMeter / GRAZE_OVERDRIVE_THRESHOLD)),
     });
   }
 

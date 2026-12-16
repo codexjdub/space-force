@@ -1,15 +1,42 @@
 import type { VisualStyle } from './types';
 
+export type RadioCalloutId =
+  | 'launch'
+  | 'bossWarning'
+  | 'bossPhase2'
+  | 'shield'
+  | 'laser'
+  | 'bomb'
+  | 'overdrive'
+  | 'allRescued'
+  | 'victory';
+
+const RADIO_CALLOUTS: Record<RadioCalloutId, { text: string; priority: 'high' | 'normal' }> = {
+  launch: { text: 'All systems online.', priority: 'normal' },
+  bossWarning: { text: 'Warning. Capital hostile approaching.', priority: 'high' },
+  bossPhase2: { text: 'Hostile core exposed.', priority: 'high' },
+  shield: { text: 'Shield online.', priority: 'normal' },
+  laser: { text: 'Orbital laser firing.', priority: 'normal' },
+  bomb: { text: 'Mega bomb deployed.', priority: 'high' },
+  overdrive: { text: 'Overdrive engaged.', priority: 'normal' },
+  allRescued: { text: 'All crew rescued.', priority: 'high' },
+  victory: { text: 'Sector secured.', priority: 'high' },
+};
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private sfxEnabled = true;
   private musicEnabled = true;
+  private voiceEnabled = true;
   private visualStyle: VisualStyle = '3d';
   private starCombo = 0;
   private lastStarTime = 0;
+  private grazeStreak = 0;
+  private lastGrazeTime = 0;
   private lastShotTime = 0;
   private lastHitTime = 0;
+  private lastVoiceTime = 0;
   private musicTimer: number | null = null;
   private musicStep = 0;
   private musicMode: 'hangar' | 'combat' | 'boss' | 'off' = 'off';
@@ -18,13 +45,72 @@ export class SoundEngine {
     this.visualStyle = style;
   }
 
-  public setSettings(sfx: boolean, music: boolean): void {
+  public setSettings(sfx: boolean, music: boolean, voice?: boolean): void {
     this.sfxEnabled = sfx;
     this.musicEnabled = music;
+    if (voice !== undefined) {
+      this.voiceEnabled = voice;
+      if (!voice) this.stopAnnouncer();
+    }
     if (!music) {
       this.stopMusicLoop();
     } else if (this.musicMode !== 'off' && !this.musicTimer) {
       this.startMusicLoop();
+    }
+  }
+
+  public stopAnnouncer(): void {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore environments without speech synthesis
+    }
+  }
+
+  public announce(id: RadioCalloutId): void {
+    if (!this.voiceEnabled) return;
+    const entry = RADIO_CALLOUTS[id];
+    const nowMs = performance.now();
+    if (entry.priority !== 'high' && nowMs - this.lastVoiceTime < 1150) {
+      return;
+    }
+    this.lastVoiceTime = nowMs;
+
+    // Subtle cockpit radio comm-chirp (always crisp even when OS has no TTS voices)
+    if (this.sfxEnabled && this.ctx && this.ctx.state === 'running') {
+      const t = this.ctx.currentTime;
+      if (this.isRetro()) {
+        this.synthTone(1174.66, 'square', 0.032, 0.022, t, 1174.66, 2600);
+        this.synthTone(1567.98, 'square', 0.04, 0.022, t + 0.038, 1567.98, 2600);
+      } else {
+        this.synthTone(1320, 'sine', 0.035, 0.024, t, 1760);
+        this.playNoiseBurst(0.03, 0.015, 2400);
+      }
+    }
+
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+        return;
+      }
+      const synth = window.speechSynthesis;
+      if (entry.priority === 'high' || synth.speaking) {
+        synth.cancel();
+      }
+      const utter = new SpeechSynthesisUtterance(entry.text);
+      utter.lang = 'en-US';
+      utter.rate = this.isRetro() ? 1.18 : 1.12;
+      utter.pitch = this.isRetro() ? 0.9 : 0.96;
+      utter.volume = 0.72;
+      const voices = synth.getVoices();
+      const preferred =
+        voices.find((v) => /en[-_]?US/i.test(v.lang) && /google|natural|samantha|alex|daniel/i.test(v.name)) ??
+        voices.find((v) => /^en/i.test(v.lang));
+      if (preferred) utter.voice = preferred;
+      synth.speak(utter);
+    } catch {
+      // safely ignore speech synthesis errors
     }
   }
 
@@ -241,13 +327,33 @@ export class SoundEngine {
   public playEnemyHit(): void {
     if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    if (now - this.lastHitTime < 0.04) return;
+    if (now - this.lastHitTime < 0.038) return;
     this.lastHitTime = now;
     if (this.isRetro()) {
-      this.synthTone(340 + Math.random() * 90, 'square', 0.03, 0.024, now, 140, 1600);
+      this.synthTone(360 + Math.random() * 100, 'square', 0.032, 0.028, now, 130, 1900);
+      this.synthTone(145, 'triangle', 0.036, 0.038, now, 62);
       return;
     }
-    this.synthTone(260 + Math.random() * 70, 'square', 0.035, 0.025, now, 110, 900);
+    this.synthTone(290 + Math.random() * 80, 'square', 0.032, 0.024, now, 115, 1100);
+    this.synthTone(155, 'sine', 0.04, 0.045, now, 64);
+  }
+
+  public playGraze(): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastGrazeTime < 0.85) {
+      this.grazeStreak = Math.min(10, this.grazeStreak + 1);
+    } else {
+      this.grazeStreak = 0;
+    }
+    this.lastGrazeTime = now;
+    const base = 1040 + this.grazeStreak * 95;
+    if (this.isRetro()) {
+      this.synthTone(base, 'square', 0.045, 0.034, now, base * 1.45, 3800);
+      return;
+    }
+    this.synthTone(base, 'triangle', 0.055, 0.05, now, base * 1.55);
+    this.synthTone(base * 1.5, 'sine', 0.04, 0.028, now + 0.01, base * 2.1);
   }
 
   public playPlayerHit(shielded = false): void {
@@ -267,17 +373,23 @@ export class SoundEngine {
   public playExplosion(size: 'small' | 'medium' | 'boss' = 'small'): void {
     if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    const dur = size === 'boss' ? 0.85 : size === 'medium' ? 0.36 : 0.2;
-    const vol = size === 'boss' ? 0.22 : size === 'medium' ? 0.14 : 0.09;
+    const dur = size === 'boss' ? 0.92 : size === 'medium' ? 0.4 : 0.22;
+    const vol = size === 'boss' ? 0.24 : size === 'medium' ? 0.16 : 0.1;
     if (this.isRetro()) {
-      const cutoff = size === 'boss' ? 1100 : size === 'medium' ? 1600 : 2200;
-      this.playNoiseBurst(dur, vol * 0.9, cutoff);
-      this.synthTone(size === 'boss' ? 140 : 190, 'square', dur * 0.7, vol * 0.55, now, 34, 900);
+      const cutoff = size === 'boss' ? 1200 : size === 'medium' ? 1800 : 2400;
+      // Crisp initial arcade crack + crunchy filtered noise + sub pitch drop
+      this.playNoiseBurst(0.045, vol * 0.95, 4200);
+      this.playNoiseBurst(dur, vol * 0.92, cutoff);
+      this.synthTone(size === 'boss' ? 155 : 210, 'square', dur * 0.72, vol * 0.58, now, 32, 950);
+      this.synthTone(size === 'boss' ? 110 : 140, 'triangle', dur * 0.55, vol * 0.65, now, 30);
       return;
     }
-    const cutoff = size === 'boss' ? 520 : size === 'medium' ? 750 : 1100;
+    const cutoff = size === 'boss' ? 580 : size === 'medium' ? 840 : 1250;
+    // Layered sci-fi punch: sharp transient crack + sub-bass drop + warm debris rumble
+    this.playNoiseBurst(0.04, vol * 0.95, 3400);
     this.playNoiseBurst(dur, vol, cutoff);
-    this.synthTone(size === 'boss' ? 95 : 130, 'sine', dur * 0.85, vol * 0.9, now, 28);
+    this.synthTone(size === 'boss' ? 105 : 145, 'sine', dur * 0.85, vol * 1.05, now, 24);
+    this.synthTone(size === 'boss' ? 185 : 230, 'triangle', dur * 0.28, vol * 0.42, now, 48, 700);
   }
 
   private playNoiseBurst(duration: number, gainVal: number, cutoff: number): void {

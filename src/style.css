@@ -2722,6 +2722,109 @@ body[data-theme='pixel'] .drone-equip-btn.equipped {
   box-shadow: inset 1px 1px 0 #22c55e, 0 2px 0 #05080d;
 }
 
+/* ================================================================
+   KILL CHAIN & BULLET GRAZE TELEMETRY (3D SCI-FI + PIXEL 32-BIT)
+   ================================================================ */
+.hud-chain-graze {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.hud-mini-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hud-mini-lbl {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  transition: color 0.15s ease;
+}
+
+.hud-mini-meter.hot .hud-mini-lbl {
+  color: #fde047;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.55);
+}
+
+#hud-graze-box.hot .hud-mini-lbl {
+  color: #7dd3fc;
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+}
+
+.hud-mini-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.hud-mini-fill {
+  height: 100%;
+  transition: width 0.08s linear;
+}
+
+.hud-mini-fill.chain-fill {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+}
+
+.hud-mini-fill.graze-fill {
+  background: linear-gradient(90deg, #0ea5e9, #7dd3fc);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+}
+
+.debrief-style-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+
+.debrief-style-strip strong {
+  color: #7dd3fc;
+  font-family: var(--font-display);
+}
+
+body[data-theme='pixel'] .hud-mini-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: #cbd5e1;
+}
+
+body[data-theme='pixel'] .hud-mini-track {
+  height: 6px;
+  border-radius: 0;
+  border: 1px solid #4c6075;
+  background: #091318;
+}
+
+body[data-theme='pixel'] .debrief-style-strip {
+  border-radius: 0;
+  background: #0d1920;
+  border: 2px solid #4c6075;
+  font-family: var(--font-mono);
+  color: #cbd5e1;
+}
+
+body[data-theme='pixel'] .debrief-style-strip strong {
+  color: #fde047;
+}
+
 @media (max-width: 1120px) {
   body[data-theme='pixel'] .topbar,
   body[data-theme='pixel'] .topbar-stats {

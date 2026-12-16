@@ -118,7 +118,7 @@ export class SpaceForceUI {
     (this.uiRoot.parentElement ?? this.fxLayer).appendChild(this.fpsBadge);
     this.startFpsLoop();
 
-    this.audio.setSettings(save.soundEnabled, save.musicEnabled);
+    this.audio.setSettings(save.soundEnabled, save.musicEnabled, save.voiceEnabled);
 
     // Single persistent GamepadManager shared across 3D Sci-Fi and Pixel 32-Bit engines
     this.gamepad = new GamepadManager((connected, name) => {
@@ -336,6 +336,7 @@ export class SpaceForceUI {
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-control-toggle')]);
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-sfx-toggle')]);
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-music-toggle')]);
+      pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-voice-toggle')]);
       pushRow([this.uiRoot.querySelector<HTMLElement>('#pause-fps-toggle')]);
       pushRow([
         this.uiRoot.querySelector<HTMLElement>('#pause-abort'),
@@ -1294,6 +1295,20 @@ export class SpaceForceUI {
             <div class="stage-progress-track">
               <div class="stage-progress-fill" id="hud-progress-fill" style="width: 0%"></div>
             </div>
+            <div class="hud-chain-graze" id="hud-chain-graze">
+              <div class="hud-mini-meter" id="hud-chain-box">
+                <span class="hud-mini-lbl" id="hud-chain-text">CHAIN 0 · 1.0x</span>
+                <div class="hud-mini-track">
+                  <div class="hud-mini-fill chain-fill" id="hud-chain-fill" style="width: 0%"></div>
+                </div>
+              </div>
+              <div class="hud-mini-meter" id="hud-graze-box">
+                <span class="hud-mini-lbl" id="hud-graze-text">GRAZE 0</span>
+                <div class="hud-mini-track">
+                  <div class="hud-mini-fill graze-fill" id="hud-graze-fill" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="boss-hud" id="hud-boss" style="display: none">
@@ -1373,13 +1388,36 @@ export class SpaceForceUI {
     const odEl = q('#hud-overdrive');
     if (odEl) {
       const tags: string[] = [];
-      if (s.isEndless && (s.comboMult ?? 1) > 1.05) {
-        tags.push(`COMBO ${(s.comboMult ?? 1).toFixed(1)}x`);
-      }
       if (s.overdriveTimer > 0) {
         tags.push(`OVERDRIVE ${s.overdriveTimer.toFixed(1)}s`);
       }
       odEl.textContent = tags.join(' · ');
+    }
+
+    const chainText = q('#hud-chain-text');
+    if (chainText) {
+      chainText.textContent = `CHAIN ${s.comboCount} · ${s.comboMult.toFixed(1)}x`;
+    }
+    const chainBox = q('#hud-chain-box');
+    if (chainBox) {
+      chainBox.classList.toggle('hot', s.comboMult >= 2.0);
+    }
+    const chainFill = q('#hud-chain-fill');
+    if (chainFill) {
+      chainFill.style.width = `${Math.round(s.comboTimerRatio * 100)}%`;
+    }
+
+    const grazeText = q('#hud-graze-text');
+    if (grazeText) {
+      grazeText.textContent = `GRAZE ${s.grazeCount}`;
+    }
+    const grazeBox = q('#hud-graze-box');
+    if (grazeBox) {
+      grazeBox.classList.toggle('hot', s.grazeMeterRatio >= 0.65);
+    }
+    const grazeFill = q('#hud-graze-fill');
+    if (grazeFill) {
+      grazeFill.style.width = `${Math.round(s.grazeMeterRatio * 100)}%`;
     }
 
     const progFill = q('#hud-progress-fill');
@@ -1473,6 +1511,13 @@ export class SpaceForceUI {
         </div>
 
         <div class="pause-row">
+          <span>Radio Announcer</span>
+          <button class="icon-btn ${this.save.voiceEnabled ? 'active' : ''}" id="pause-voice-toggle">
+            ${this.save.voiceEnabled ? 'ENABLED' : 'MUTED'}
+          </button>
+        </div>
+
+        <div class="pause-row">
           <span>FPS Counter</span>
           <button class="icon-btn ${this.save.showFps ? 'active' : ''}" id="pause-fps-toggle">
             ${this.save.showFps ? 'VISIBLE' : 'HIDDEN'}
@@ -1502,13 +1547,19 @@ export class SpaceForceUI {
     });
     modal.querySelector('#pause-sfx-toggle')?.addEventListener('click', () => {
       this.save.soundEnabled = !this.save.soundEnabled;
-      this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled);
+      this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled, this.save.voiceEnabled);
       persistSave(this.save);
       this.render();
     });
     modal.querySelector('#pause-music-toggle')?.addEventListener('click', () => {
       this.save.musicEnabled = !this.save.musicEnabled;
-      this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled);
+      this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled, this.save.voiceEnabled);
+      persistSave(this.save);
+      this.render();
+    });
+    modal.querySelector('#pause-voice-toggle')?.addEventListener('click', () => {
+      this.save.voiceEnabled = !this.save.voiceEnabled;
+      this.audio.setSettings(this.save.soundEnabled, this.save.musicEnabled, this.save.voiceEnabled);
       persistSave(this.save);
       this.render();
     });
@@ -1592,6 +1643,11 @@ export class SpaceForceUI {
               <div class="debrief-stat-lbl">Astronauts Rescued</div>
               <div class="debrief-stat-val green">${r.astronautsRescued} / ${r.astronautsTotal}</div>
             </div>
+          </div>
+
+          <div class="debrief-style-strip">
+            <span>BULLET GRAZES: <strong>${r.grazeCount}</strong></span>
+            <span>PEAK KILL CHAIN: <strong>${r.maxCombo} KILLS</strong></span>
           </div>
 
           ${

@@ -137,10 +137,14 @@ export interface SaveData {
   stageMedals: Record<number, Record<DifficultyId, StageMedals>>;
   soundEnabled: boolean;
   musicEnabled: boolean;
+  voiceEnabled: boolean;
   showFps: boolean;
   controlMode: ControlMode;
   visualStyle: VisualStyle;
 }
+
+export const GRAZE_OVERDRIVE_THRESHOLD = 12;
+export const COMBO_WINDOW_SEC = 3.8;
 
 export interface HudSnapshot {
   hp: number;
@@ -168,7 +172,11 @@ export interface HudSnapshot {
   difficulty: DifficultyId;
   isEndless?: boolean;
   endlessWave?: number;
-  comboMult?: number;
+  comboCount: number;
+  comboMult: number;
+  comboTimerRatio: number; // 0..1 remaining chain window
+  grazeCount: number;
+  grazeMeterRatio: number; // 0..1 progress toward free Graze Overdrive
 }
 
 export interface MissionResult {
@@ -191,6 +199,8 @@ export interface MissionResult {
   isEndless?: boolean;
   endlessWave?: number;
   unlockedCards?: PilotCardId[];
+  grazeCount: number;
+  maxCombo: number;
 }
 
 export const DIFFICULTIES: DifficultyDef[] = [
