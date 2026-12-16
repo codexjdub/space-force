@@ -104,7 +104,9 @@ export class SpaceForceUI {
   private gamepadName = '';
   private padFocusKey: string | null = null;
   private padNavActive = false;
+  private windowFocused = typeof document !== 'undefined' ? document.hasFocus() : true;
   private readonly fpsBadge: HTMLDivElement;
+  private readonly focusBanner: HTMLButtonElement;
 
   constructor(
     uiRoot: HTMLElement,
@@ -119,12 +121,26 @@ export class SpaceForceUI {
     this.audio = audio;
     this.canvas = canvas;
 
+    const hostRoot = this.uiRoot.parentElement ?? this.fxLayer;
     this.fpsBadge = document.createElement('div');
     this.fpsBadge.id = 'fps-badge';
     this.fpsBadge.className = 'fps-badge fps-good';
     this.fpsBadge.innerHTML = `<span class="fps-dot"></span><span class="fps-val">-- FPS</span>`;
-    (this.uiRoot.parentElement ?? this.fxLayer).appendChild(this.fpsBadge);
+    hostRoot.appendChild(this.fpsBadge);
     this.startFpsLoop();
+
+    this.focusBanner = document.createElement('button');
+    this.focusBanner.id = 'focus-banner';
+    this.focusBanner.type = 'button';
+    this.focusBanner.className = 'focus-banner';
+    this.focusBanner.style.display = 'none';
+    this.focusBanner.innerHTML = `<span class="pad-dot"></span><span class="focus-banner-text">CLICK GAME TO ACTIVATE CONTROLLER</span>`;
+    this.focusBanner.addEventListener('click', () => {
+      window.focus();
+      this.audio.unlock();
+      this.syncWindowFocus(true);
+    });
+    hostRoot.appendChild(this.focusBanner);
 
     this.audio.setSettings(save.soundEnabled, save.musicEnabled, save.voiceEnabled);
 
@@ -135,15 +151,35 @@ export class SpaceForceUI {
       if (connected) {
         this.padNavActive = true;
       }
+      this.windowFocused = typeof document !== 'undefined' ? document.hasFocus() : true;
       this.render();
     });
 
     this.mountEngine(this.save.visualStyle, false);
 
-    this.uiRoot.addEventListener('pointerdown', (e) => {
+    window.addEventListener('focus', () => this.syncWindowFocus(true));
+    window.addEventListener('blur', () => this.syncWindowFocus(false));
+    document.addEventListener('visibilitychange', () => {
+      this.syncWindowFocus(!document.hidden && document.hasFocus());
+    });
+
+    window.addEventListener('pointerdown', (e) => {
+      const wasFocused = this.windowFocused;
+      if (e.isTrusted) {
+        this.audio.unlock();
+        if (!wasFocused) {
+          this.syncWindowFocus(true);
+          // Clicking anywhere to focus the browser window should keep controller highlight ready
+          return;
+        }
+      }
       if (e.isTrusted && this.padNavActive) {
-        this.padNavActive = false;
-        this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
+        const target = e.target instanceof HTMLElement ? e.target : null;
+        const clickedControl = target?.closest('button, [data-stage], [data-preview-ship], [data-card]');
+        if (clickedControl && clickedControl !== this.focusBanner) {
+          this.padNavActive = false;
+          this.uiRoot.querySelectorAll('.pad-focus').forEach((n) => n.classList.remove('pad-focus'));
+        }
       }
     });
 
@@ -158,6 +194,41 @@ export class SpaceForceUI {
     });
 
     this.render();
+  }
+
+  private syncWindowFocus(focused: boolean): void {
+    const changed = this.windowFocused !== focused;
+    this.windowFocused = focused;
+    if (focused && this.gamepadConnected && this.screen !== 'hud') {
+      this.padNavActive = true;
+      this.applyPadFocus(false);
+    }
+    if (changed || this.gamepadConnected) {
+      this.syncGamepadFocusUi();
+    }
+  }
+
+  private syncGamepadFocusUi(): void {
+    const needsFocus = this.gamepadConnected && !this.windowFocused;
+    this.focusBanner.style.display = needsFocus ? 'inline-flex' : 'none';
+    if (needsFocus) {
+      const textEl = this.focusBanner.querySelector<HTMLElement>('.focus-banner-text');
+      if (textEl) {
+        textEl.textContent = `${this.gamepadName || 'CONTROLLER'} READY · CLICK GAME TO FOCUS`;
+      }
+    }
+
+    const chip = this.uiRoot.querySelector<HTMLElement>('#gamepad-chip');
+    if (chip) {
+      chip.classList.toggle('needs-focus', needsFocus);
+      const labelEl = chip.querySelector<HTMLElement>('.gamepad-chip-label');
+      if (labelEl) {
+        labelEl.textContent = needsFocus ? 'CLICK TO FOCUS' : (this.gamepadName || 'GAMEPAD');
+      }
+      chip.title = needsFocus
+        ? `${this.gamepadName || 'Controller'} detected — click inside the game window so your browser sends controller input`
+        : 'Controller Connected';
+    }
   }
 
   private startFpsLoop(): void {
@@ -671,6 +742,7 @@ export class SpaceForceUI {
       this.renderDebrief();
     }
     this.syncFpsBadge();
+    this.syncGamepadFocusUi();
     if (this.gamepadConnected && this.padNavActive) {
       this.applyPadFocus(false);
     }
@@ -725,7 +797,7 @@ export class SpaceForceUI {
           <div class="topbar-stats">
             ${
               this.gamepadConnected
-                ? `<div class="stat-chip gamepad-chip" title="Controller Connected"><span class="pad-dot"></span><span>${this.gamepadName || 'GAMEPAD'}</span></div>`
+                ? `<div id="gamepad-chip" class="stat-chip gamepad-chip ${this.windowFocused ? '' : 'needs-focus'}" title="${this.windowFocused ? 'Controller Connected' : `${this.gamepadName || 'Controller'} detected — click inside the game window so your browser sends controller input`}"><span class="pad-dot"></span><span class="gamepad-chip-label">${this.windowFocused ? (this.gamepadName || 'GAMEPAD') : 'CLICK TO FOCUS'}</span></div>`
                 : ''
             }
             <div class="stat-chip" title="Collected Stars">

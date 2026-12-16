@@ -248,12 +248,65 @@ body[data-theme='pixel'] .upgrade-item:has(.pad-focus) {
   border-color: rgba(34, 197, 94, 0.4);
 }
 
+.stat-chip.gamepad-chip.needs-focus {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(120, 53, 15, 0.42);
+}
+
 .pad-dot {
   width: 7px;
   height: 7px;
   border-radius: 99px;
   background: #22c55e;
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+}
+
+.gamepad-chip.needs-focus .pad-dot,
+.focus-banner .pad-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.9);
+  animation: padPulse 1.2s ease-in-out infinite;
+}
+
+.focus-banner {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.72);
+  background: rgba(15, 23, 42, 0.92);
+  color: #fde68a;
+  font-family: var(--font-hud);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 158, 11, 0.25);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.focus-banner:hover {
+  border-color: #fde68a;
+  background: rgba(30, 41, 59, 0.96);
+}
+
+@keyframes padPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
 }
 
 .style-switcher {
@@ -1683,6 +1736,22 @@ body[data-theme='pixel'] .stat-chip.gamepad-chip {
   border-color: var(--px-emerald);
   background: #0a2016;
   color: #a7f3d0;
+}
+
+body[data-theme='pixel'] .stat-chip.gamepad-chip.needs-focus {
+  border-color: var(--px-amber);
+  background: #2b1d07;
+  color: #fde68a;
+}
+
+body[data-theme='pixel'] .focus-banner {
+  border-radius: 0;
+  border: 2px solid var(--px-amber);
+  background: #1c1406;
+  color: #fef08a;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  box-shadow: inset 2px 2px 0 #3a2709, 0 4px 0 #070a0f;
 }
 
 body[data-theme='pixel'] .icon-btn {

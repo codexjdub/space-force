@@ -150,8 +150,20 @@ export class GamepadManager {
   }
 
   private recordBaseline(gp: Gamepad): void {
-    if (!this.axisBaseline.has(gp.index)) {
+    const existing = this.axisBaseline.get(gp.index);
+    if (!existing) {
       this.axisBaseline.set(gp.index, Array.from(gp.axes));
+      return;
+    }
+    // If an axis was held when the controller first woke (e.g., waking on an evdev D-Pad),
+    // refine its resting baseline once it returns near center.
+    for (let i = 0; i < gp.axes.length; i++) {
+      const val = gp.axes[i] ?? 0;
+      if (i >= existing.length) {
+        existing.push(val);
+      } else if (Math.abs(existing[i]) >= 0.25 && Math.abs(val) < 0.2) {
+        existing[i] = val;
+      }
     }
   }
 
@@ -170,6 +182,20 @@ export class GamepadManager {
 
   private hasActivity(gp: Gamepad): boolean {
     if (Math.hypot(gp.axes[0] ?? 0, gp.axes[1] ?? 0) > 0.25) return true;
+    const base = this.axisBaseline.get(gp.index);
+    if (
+      gp.axes.length >= 8 &&
+      base &&
+      Math.abs(base[6] ?? 0) < 0.25 &&
+      Math.abs(base[7] ?? 0) < 0.25 &&
+      (Math.abs(gp.axes[6]) > 0.5 || Math.abs(gp.axes[7]) > 0.5)
+    ) {
+      return true;
+    }
+    if (gp.axes.length >= 10) {
+      const hat = decodePovHat(gp.axes[9]);
+      if (hat.x !== 0 || hat.y !== 0) return true;
+    }
     for (let i = 0; i < gp.buttons.length; i++) {
       if (gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.45) return true;
     }
