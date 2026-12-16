@@ -1162,6 +1162,18 @@ body[data-theme='pixel'] .launch-btn {
   transition: width 0.08s linear;
 }
 
+.boss-hud.mini-boss {
+  border-color: rgba(250, 204, 21, 0.58);
+}
+
+.boss-hud.mini-boss .boss-hud-name {
+  color: #fde047;
+}
+
+.boss-hud.mini-boss .boss-hp-fill {
+  background: linear-gradient(90deg, #f59e0b, #facc15);
+}
+
 .hud-right {
   display: flex;
   align-items: center;

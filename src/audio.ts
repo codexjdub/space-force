@@ -2,6 +2,8 @@ import type { VisualStyle } from './types';
 
 export type RadioCalloutId =
   | 'launch'
+  | 'miniBoss'
+  | 'convoy'
   | 'bossWarning'
   | 'bossPhase2'
   | 'shield'
@@ -13,6 +15,8 @@ export type RadioCalloutId =
 
 const RADIO_CALLOUTS: Record<RadioCalloutId, { text: string; priority: 'high' | 'normal' }> = {
   launch: { text: 'All systems online.', priority: 'normal' },
+  miniBoss: { text: 'Caution. Sector ace detected.', priority: 'high' },
+  convoy: { text: 'Golden supply convoy spotted.', priority: 'normal' },
   bossWarning: { text: 'Warning. Capital hostile approaching.', priority: 'high' },
   bossPhase2: { text: 'Hostile core exposed.', priority: 'high' },
   shield: { text: 'Shield online.', priority: 'normal' },
@@ -354,6 +358,43 @@ export class SoundEngine {
     }
     this.synthTone(base, 'triangle', 0.055, 0.05, now, base * 1.55);
     this.synthTone(base * 1.5, 'sine', 0.04, 0.028, now + 0.01, base * 2.1);
+  }
+
+  public playTeslaZap(): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this.isRetro()) {
+      this.synthTone(1480, 'square', 0.045, 0.032, now, 620, 3800);
+      this.synthTone(1920, 'square', 0.04, 0.025, now + 0.035, 880, 4000);
+      return;
+    }
+    this.synthTone(1240, 'sawtooth', 0.075, 0.038, now, 420, 3200);
+    this.playNoiseBurst(0.05, 0.03, 3800);
+  }
+
+  public playRailgun(): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this.isRetro()) {
+      this.synthTone(1650, 'square', 0.14, 0.055, now, 180, 3400);
+      this.playNoiseBurst(0.09, 0.06, 2600);
+      return;
+    }
+    this.synthTone(1400, 'sawtooth', 0.16, 0.07, now, 140, 2600);
+    this.synthTone(220, 'sine', 0.18, 0.09, now, 45);
+    this.playNoiseBurst(0.08, 0.06, 2200);
+  }
+
+  public playDash(): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this.isRetro()) {
+      this.synthTone(280, 'square', 0.16, 0.055, now, 1120, 2800);
+      this.playNoiseBurst(0.14, 0.055, 2200);
+      return;
+    }
+    this.synthTone(220, 'triangle', 0.2, 0.08, now, 980);
+    this.playNoiseBurst(0.18, 0.07, 1800);
   }
 
   public playPlayerHit(shielded = false): void {

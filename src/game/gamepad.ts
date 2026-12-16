@@ -6,6 +6,7 @@ export interface GamepadFrameState {
   shieldPressed: boolean;
   laserPressed: boolean;
   bombPressed: boolean;
+  dashPressed: boolean;
   pausePressed: boolean;
   confirmPressed: boolean;
   backPressed: boolean;
@@ -22,6 +23,7 @@ interface ButtonSnapshot {
   shield: boolean;
   laser: boolean;
   bomb: boolean;
+  dash: boolean;
   pause: boolean;
   confirm: boolean;
   back: boolean;
@@ -98,6 +100,7 @@ export class GamepadManager {
     shield: false,
     laser: false,
     bomb: false,
+    dash: false,
     pause: false,
     confirm: false,
     back: false,
@@ -269,6 +272,7 @@ export class GamepadManager {
         shieldPressed: false,
         laserPressed: false,
         bombPressed: false,
+        dashPressed: false,
         pausePressed: false,
         confirmPressed: false,
         backPressed: false,
@@ -345,7 +349,8 @@ export class GamepadManager {
       cur = {
         shield: isBtnDown(gp, 4) || south,
         laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
-        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || east || isBtnDown(gp, 3),
+        bomb: isBtnDown(gp, 7, 0.35) || east,
+        dash: isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 3),
         pause: isBtnDown(gp, 9),
         confirm: isSwitchLayout ? east : south,
         back: isSwitchLayout ? south : east,
@@ -360,7 +365,8 @@ export class GamepadManager {
       cur = {
         shield: isBtnDown(gp, 6) || isBtnDown(gp, 0),
         laser: isBtnDown(gp, 7) || isBtnDown(gp, 3),
-        bomb: isBtnDown(gp, 9, 0.35) || isBtnDown(gp, 8, 0.35) || isBtnDown(gp, 1) || isBtnDown(gp, 4),
+        bomb: isBtnDown(gp, 9, 0.35) || isBtnDown(gp, 1),
+        dash: isBtnDown(gp, 8, 0.35) || isBtnDown(gp, 4),
         pause: isBtnDown(gp, 11) || isBtnDown(gp, 9),
         confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
@@ -375,7 +381,8 @@ export class GamepadManager {
       cur = {
         shield: isBtnDown(gp, 4) || isBtnDown(gp, 0),
         laser: isBtnDown(gp, 5) || isBtnDown(gp, 2),
-        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 1),
+        bomb: isBtnDown(gp, 7, 0.35) || isBtnDown(gp, 1),
+        dash: isBtnDown(gp, 6, 0.35) || isBtnDown(gp, 3),
         pause: isBtnDown(gp, 9) || isBtnDown(gp, 11),
         confirm: isBtnDown(gp, 0),
         back: isBtnDown(gp, 1),
@@ -398,6 +405,7 @@ export class GamepadManager {
       shieldPressed: rising('shield'),
       laserPressed: rising('laser'),
       bombPressed: rising('bomb'),
+      dashPressed: rising('dash'),
       pausePressed: rising('pause'),
       confirmPressed: rising('confirm'),
       backPressed: rising('back'),
@@ -413,6 +421,7 @@ export class GamepadManager {
         cur.shield ||
         cur.laser ||
         cur.bomb ||
+        cur.dash ||
         cur.pause ||
         cur.confirm ||
         cur.back ||

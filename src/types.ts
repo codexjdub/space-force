@@ -3,12 +3,18 @@ export type UpgradeKey =
   | 'mainCannon'
   | 'wingCannons'
   | 'missiles'
+  | 'teslaCoil'
+  | 'rearFlak'
+  | 'railgun'
+  | 'afterburner'
   | 'magnet'
   | 'shield'
   | 'laser'
   | 'megaBomb';
 
-export type ShipId = 'vanguard' | 'aegis' | 'spectre';
+export type ShipId = 'vanguard' | 'aegis' | 'spectre' | 'valkyrie' | 'titan';
+
+export type HazardKind = 'asteroidWall' | 'laserGate' | 'plasmaVent' | 'cryoShard' | 'voidPortal';
 
 export type DifficultyId = 'normal' | 'hard' | 'insane';
 
@@ -58,7 +64,7 @@ export interface DroneDef {
   formatStat: (level: number) => string;
 }
 
-/** Maximum number of wingman drones that can orbit the ship at once. */
+/** Default max equipped wingman drones (Titan Dreadnought allows 3). */
 export const MAX_EQUIPPED_DRONES = 2;
 
 export interface UpgradeDef {
@@ -85,6 +91,7 @@ export interface ShipDef {
   fireRateMult: number;
   damageMult: number;
   magnetMult: number;
+  maxDrones: number;
   primaryColor: number;
   accentColor: number;
   emissiveColor: number;
@@ -177,6 +184,12 @@ export interface HudSnapshot {
   comboTimerRatio: number; // 0..1 remaining chain window
   grazeCount: number;
   grazeMeterRatio: number; // 0..1 progress toward free Graze Overdrive
+  hasAfterburner: boolean;
+  dashCooldownRatio: number; // 0 = ready, 1 = just used
+  dashActive: boolean;
+  miniBossName: string | null;
+  miniBossHp: number;
+  miniBossMaxHp: number;
 }
 
 export interface MissionResult {
@@ -251,6 +264,7 @@ export const SHIPS: ShipDef[] = [
     fireRateMult: 1.0,
     damageMult: 1.0,
     magnetMult: 1.0,
+    maxDrones: 2,
     primaryColor: 0xdbe6f3,
     accentColor: 0x2563eb,
     emissiveColor: 0x38bdf8,
@@ -269,6 +283,7 @@ export const SHIPS: ShipDef[] = [
     fireRateMult: 0.95,
     damageMult: 1.18,
     magnetMult: 1.05,
+    maxDrones: 2,
     primaryColor: 0x64748b,
     accentColor: 0xd97706,
     emissiveColor: 0xfbbf24,
@@ -287,9 +302,48 @@ export const SHIPS: ShipDef[] = [
     fireRateMult: 1.24,
     damageMult: 1.08,
     magnetMult: 1.35,
+    maxDrones: 2,
     primaryColor: 0x1e293b,
     accentColor: 0x059669,
     emissiveColor: 0x34d399,
+  },
+  {
+    id: 'valkyrie',
+    name: 'VALKYRIE STRIKER',
+    codename: 'PULSE LANCER',
+    role: 'Quad-Wing Energy Specialist',
+    description:
+      'Experimental quad-wing interceptor with +32% fire rate, +16% speed, and overcharged Tesla/Railgun cycling.',
+    starCost: 2200,
+    medalUnlock: 14,
+    hullMult: 0.96,
+    speedMult: 1.16,
+    fireRateMult: 1.32,
+    damageMult: 1.12,
+    magnetMult: 1.15,
+    maxDrones: 2,
+    primaryColor: 0xf8fafc,
+    accentColor: 0xc026d3,
+    emissiveColor: 0xe879f9,
+  },
+  {
+    id: 'titan',
+    name: 'TITAN DREADNOUGHT',
+    codename: 'COMMAND BATTLESHIP',
+    role: 'Tri-Drone Heavy Flagship',
+    description:
+      'Colossal twin-prow gunship boasting +72% hull, +28% weapon damage, and a 3rd Wingman Drone slot (3 drones at once!).',
+    starCost: 3400,
+    medalUnlock: 22,
+    hullMult: 1.72,
+    speedMult: 0.84,
+    fireRateMult: 1.0,
+    damageMult: 1.28,
+    magnetMult: 1.2,
+    maxDrones: 3,
+    primaryColor: 0x334155,
+    accentColor: 0xdc2626,
+    emissiveColor: 0xfacc15,
   },
 ];
 
@@ -377,6 +431,50 @@ export const UPGRADES: UpgradeDef[] = [
     costStep: 180,
     icon: 'bomb',
     formatStat: (lvl) => `${140 + (lvl - 1) * 65} AoE · ${1 + Math.floor(lvl / 2)} Charges`,
+  },
+  {
+    key: 'teslaCoil',
+    name: 'Tesla Arc Coil',
+    shortDesc: 'Auto-zaps nearby hostiles with jumping chain lightning.',
+    maxLevel: 5,
+    baseCost: 145,
+    costStep: 165,
+    icon: 'tesla',
+    formatStat: (lvl) =>
+      lvl === 0 ? 'Offline' : `${2 + Math.floor(lvl / 2)} Jumps · ${16 + lvl * 8} DMG`,
+  },
+  {
+    key: 'rearFlak',
+    name: 'Rear Plasma Flak',
+    shortDesc: 'Fires rear & flank flak bursts that shred swarmers and mines.',
+    maxLevel: 5,
+    baseCost: 115,
+    costStep: 135,
+    icon: 'flak',
+    formatStat: (lvl) =>
+      lvl === 0 ? 'Offline' : `${lvl >= 4 ? 4 : lvl >= 2 ? 3 : 2}x Rear · ${8 + lvl * 4} DMG`,
+  },
+  {
+    key: 'railgun',
+    name: 'Railgun Piercer',
+    shortDesc: 'Hyper-velocity slug that punches straight through enemies & shields.',
+    maxLevel: 5,
+    baseCost: 160,
+    costStep: 185,
+    icon: 'railgun',
+    formatStat: (lvl) =>
+      lvl === 0 ? 'Offline' : `${38 + lvl * 18} Pierce · every ${Math.max(1.15, 2.75 - lvl * 0.3).toFixed(2)}s`,
+  },
+  {
+    key: 'afterburner',
+    name: 'Afterburner Dash',
+    shortDesc: 'Invulnerable boost dash (Shift / Space / LT) with plasma shockwave.',
+    maxLevel: 5,
+    baseCost: 115,
+    costStep: 140,
+    icon: 'dash',
+    formatStat: (lvl) =>
+      lvl === 0 ? 'Offline' : `${Math.max(2.2, 5.4 - (lvl - 1) * 0.75).toFixed(1)}s CD · Invuln Dash`,
   },
 ];
 

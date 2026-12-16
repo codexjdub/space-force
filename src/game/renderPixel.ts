@@ -4,6 +4,8 @@ import type {
   CanvasBossView,
   CanvasDroneView,
   CanvasEnemyView,
+  CanvasHazardView,
+  CanvasLightningArcView,
   CanvasPickupView,
   CanvasRenderState,
   ICanvasStyleRenderer,
@@ -369,7 +371,7 @@ function bakePlayerShipFrame(shipId: ShipId, bank: -1 | 0 | 1): HTMLCanvasElemen
     g.fillStyle = '#1e293b';
     g.fillRect(cx - 9, 35, 5, 5);
     g.fillRect(cx + 4, 35, 5, 5);
-  } else {
+  } else if (shipId === 'spectre') {
     // Spectre Phantom
     pxPoly(g, [[cx, 2], [cx + wingR + 1, 30], [cx + wingR - 3, 37], [cx + 6, 31], [cx, 37], [cx - 6, 31], [cx - wingL + 3, 37], [cx - wingL - 1, 30]], '#0f172a');
     pxPoly(g, [[cx, 5], [cx + wingR - 2, 29], [cx + wingR - 5, 33], [cx + 5, 29], [cx, 34], [cx - 5, 29], [cx - wingL + 5, 33], [cx - wingL + 2, 29]], '#334155');
@@ -379,6 +381,68 @@ function bakePlayerShipFrame(shipId: ShipId, bank: -1 | 0 | 1): HTMLCanvasElemen
     pxPoly(g, [[cx, 12], [cx + 3, 21], [cx, 24], [cx - 3, 21]], '#059669');
     g.fillStyle = '#a7f3d0';
     g.fillRect(cx - 1, 15, 2, 5);
+  } else if (shipId === 'valkyrie') {
+    // Valkyrie Striker — pearl-white & magenta quad-wing energy lancer
+    // Forward swept canards
+    pxPoly(g, [[cx, 10], [cx + Math.round(wingR * 0.88), 16], [cx + Math.round(wingR * 0.7), 22], [cx - Math.round(wingL * 0.7), 22], [cx - Math.round(wingL * 0.88), 16]], '#a21caf');
+    // Rear swept pulse wings
+    pxPoly(g, [[cx, 18], [cx + wingR + 1, 31], [cx + wingR - 3, 36], [cx + 5, 31], [cx - 5, 31], [cx - wingL + 3, 36], [cx - wingL - 1, 31]], '#4a044e');
+    pxPoly(g, [[cx, 19], [cx + wingR - 2, 30], [cx + wingR - 5, 33], [cx - wingL + 5, 33], [cx - wingL + 2, 30]], '#e879f9');
+    // Wingtip pulse coils
+    g.fillStyle = '#f0abfc';
+    g.fillRect(cx - wingL - 1, 25, 3, 9);
+    g.fillRect(cx + wingR - 2, 25, 3, 9);
+    g.fillStyle = '#ffffff';
+    g.fillRect(cx - wingL, 24, 1, 4);
+    g.fillRect(cx + wingR - 1, 24, 1, 4);
+    // Needle pearl-white fuselage
+    pxPoly(g, [[cx, 2], [cx + 5, 16], [cx + 5, 37], [cx - 5, 37], [cx - 5, 16]], '#e2e8f0');
+    pxPoly(g, [[cx, 3], [cx + 2, 16], [cx + 2, 35], [cx - 2, 35], [cx - 2, 16]], '#ffffff');
+    // Magenta energy core & cyan visor
+    g.fillStyle = '#c026d3';
+    g.fillRect(cx - 3, 24, 6, 9);
+    g.fillStyle = '#f5d0fe';
+    g.fillRect(cx - 1, 25, 2, 6);
+    g.fillStyle = '#0891b2';
+    g.fillRect(cx - 3, 12, 6, 9);
+    g.fillStyle = '#67e8f9';
+    g.fillRect(cx - 2, 13, 4, 7);
+    g.fillStyle = '#ffffff';
+    g.fillRect(cx - 1, 14, 1, 4);
+  } else {
+    // Titan Dreadnought — colossal crimson & gold twin-prow battleship
+    const bL = Math.round(wingL * 0.96);
+    const bR = Math.round(wingR * 0.96);
+    // Massive outer crimson armored sponsons
+    pxPoly(g, [[cx - bL - 1, 9], [cx - 6, 6], [cx - 6, 38], [cx - bL, 35]], '#7f1d1d');
+    pxPoly(g, [[cx + bR + 1, 9], [cx + 6, 6], [cx + 6, 38], [cx + bR, 35]], '#7f1d1d');
+    g.fillStyle = '#dc2626';
+    g.fillRect(cx - bL + 1, 11, bL - 8, 22);
+    g.fillRect(cx + 7, 11, bR - 8, 22);
+    // Gold trim & heavy dual prow rail barrels
+    g.fillStyle = '#f59e0b';
+    g.fillRect(cx - bL + 3, 5, 4, 8);
+    g.fillRect(cx + bR - 7, 5, 4, 8);
+    g.fillStyle = '#fef08a';
+    g.fillRect(cx - bL + 4, 3, 2, 4);
+    g.fillRect(cx + bR - 6, 3, 2, 4);
+    g.fillStyle = '#fbbf24';
+    g.fillRect(cx - bL + 2, 18, bL - 9, 3);
+    g.fillRect(cx + 7, 18, bR - 9, 3);
+    // Armored steel central command deck
+    pxPoly(g, [[cx - 9, 10], [cx + 9, 10], [cx + 10, 38], [cx - 10, 38]], '#334155');
+    pxPoly(g, [[cx - 7, 12], [cx + 7, 12], [cx + 7, 36], [cx - 7, 36]], '#64748b');
+    g.fillStyle = '#f59e0b';
+    g.fillRect(cx - 5, 14, 10, 4);
+    // Command bridge viewport + reactor
+    g.fillStyle = '#0ea5e9';
+    g.fillRect(cx - 4, 20, 8, 5);
+    g.fillStyle = '#bae6fd';
+    g.fillRect(cx - 3, 21, 6, 2);
+    g.fillStyle = '#f97316';
+    g.fillRect(cx - 3, 28, 6, 5);
+    g.fillStyle = '#fef08a';
+    g.fillRect(cx - 2, 29, 4, 3);
   }
 
   return finish32BitSprite(c, '#08091a', bank === 0 ? -1 : bank);
@@ -697,6 +761,16 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
         center: bakePlayerShipFrame('spectre', 0),
         right: bakePlayerShipFrame('spectre', 1),
       },
+      valkyrie: {
+        left: bakePlayerShipFrame('valkyrie', -1),
+        center: bakePlayerShipFrame('valkyrie', 0),
+        right: bakePlayerShipFrame('valkyrie', 1),
+      },
+      titan: {
+        left: bakePlayerShipFrame('titan', -1),
+        center: bakePlayerShipFrame('titan', 0),
+        right: bakePlayerShipFrame('titan', 1),
+      },
     };
     this.scoutSprite = bakeScout32();
     this.interceptorSprite = bakeInterceptor32();
@@ -809,6 +883,7 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
 
       for (const pk of state.pickups) this.drawPickup(g, pk);
+      for (const h of state.hazards) this.drawHazard(g, h);
       for (const e of state.enemies) this.drawEnemy(g, e);
       if (state.boss) this.drawBoss(g, state.boss);
 
@@ -830,6 +905,7 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       for (const d of state.drones) this.drawDrone(g, d, state.time);
 
       this.drawProjectiles(g, state);
+      if (state.lightningArcs.length > 0) this.drawLightningArcs(g, state.lightningArcs);
       this.drawParticles(g, state);
     }
 
@@ -1270,11 +1346,38 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
     }
 
     // 6. Ship Shadow & Thruster Reflection on Pad
-    const colA = state.shipId === 'aegis' ? '#f59e0b' : state.shipId === 'spectre' ? '#10b981' : '#0ea5e9';
-    const colB = state.shipId === 'aegis' ? '#fef08a' : state.shipId === 'spectre' ? '#a7f3d0' : '#bae6fd';
+    const colA =
+      state.shipId === 'aegis'
+        ? '#f59e0b'
+        : state.shipId === 'spectre'
+          ? '#10b981'
+          : state.shipId === 'valkyrie'
+            ? '#e879f9'
+            : state.shipId === 'titan'
+              ? '#ef4444'
+              : '#0ea5e9';
+    const colB =
+      state.shipId === 'aegis'
+        ? '#fef08a'
+        : state.shipId === 'spectre'
+          ? '#a7f3d0'
+          : state.shipId === 'valkyrie'
+            ? '#fdf4ff'
+            : state.shipId === 'titan'
+              ? '#fde047'
+              : '#bae6fd';
     g.fillStyle = 'rgba(4, 8, 14, 0.65)';
     g.fillRect(cx - 34, padY + 2, 68, 14);
-    g.fillStyle = state.shipId === 'aegis' ? 'rgba(245, 158, 11, 0.28)' : state.shipId === 'spectre' ? 'rgba(16, 185, 129, 0.28)' : 'rgba(56, 189, 248, 0.28)';
+    g.fillStyle =
+      state.shipId === 'aegis'
+        ? 'rgba(245, 158, 11, 0.28)'
+        : state.shipId === 'spectre'
+          ? 'rgba(16, 185, 129, 0.28)'
+          : state.shipId === 'valkyrie'
+            ? 'rgba(232, 121, 249, 0.3)'
+            : state.shipId === 'titan'
+              ? 'rgba(239, 68, 68, 0.3)'
+              : 'rgba(56, 189, 248, 0.28)';
     g.fillRect(cx - 24, padY + 12, 48, 8);
 
     // 7. Hovering 32-Bit Starfighter Sprite + Twin Animated Thrusters
@@ -1349,6 +1452,17 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
     const frames = this.shipFrames[state.shipId];
     const sprite = state.playerVx < -3.5 ? frames.left : state.playerVx > 3.5 ? frames.right : frames.center;
 
+    // Afterburner Dash ghost trail afterimages
+    if (state.dashActive && state.playerTrail.length > 0) {
+      g.save();
+      for (let i = 0; i < state.playerTrail.length; i++) {
+        const tp = this.worldToBuf(state.playerTrail[i].x, state.playerTrail[i].z);
+        g.globalAlpha = ((i + 1) / (state.playerTrail.length + 1)) * 0.45;
+        g.drawImage(sprite, Math.round(tp.x - sprite.width / 2), Math.round(tp.y - sprite.height / 2));
+      }
+      g.restore();
+    }
+
     // Fiery muzzle blast on main shot
     if (state.muzzleFlash > 0.1) {
       const mh = Math.round(14 * state.muzzleFlash);
@@ -1356,16 +1470,45 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       pxPoly(g, [[p.x - 3, p.y - 18], [p.x, p.y - 19 - Math.round(mh * 0.72)], [p.x + 3, p.y - 18]], '#fef08a');
     }
 
-    // Roaring multi-tone pixel exhaust flames
-    const flameH = 10 + Math.round(Math.random() * 6 + (state.playerVz < -1 ? 6 : 0));
-    const colA = state.shipId === 'aegis' ? '#f59e0b' : state.shipId === 'spectre' ? '#10b981' : '#0284c7';
-    const colB = state.shipId === 'aegis' ? '#fef08a' : state.shipId === 'spectre' ? '#6ee7b7' : '#bae6fd';
+    // Roaring multi-tone pixel exhaust flames (surging cyan-white during Afterburner Dash!)
+    const dashBoost = state.dashActive ? 14 : 0;
+    const flameH = 10 + dashBoost + Math.round(Math.random() * 6 + (state.playerVz < -1 ? 6 : 0));
+    const colA = state.dashActive
+      ? '#38bdf8'
+      : state.shipId === 'aegis'
+        ? '#f59e0b'
+        : state.shipId === 'spectre'
+          ? '#10b981'
+          : state.shipId === 'valkyrie'
+            ? '#e879f9'
+            : state.shipId === 'titan'
+              ? '#ef4444'
+              : '#0284c7';
+    const colB = state.dashActive
+      ? '#ffffff'
+      : state.shipId === 'aegis'
+        ? '#fef08a'
+        : state.shipId === 'spectre'
+          ? '#6ee7b7'
+          : state.shipId === 'valkyrie'
+            ? '#fdf4ff'
+            : state.shipId === 'titan'
+              ? '#fde047'
+              : '#bae6fd';
     for (const ox of [-5, 5]) {
       pxPoly(g, [[p.x + ox - 3, p.y + 18], [p.x + ox, p.y + 18 + flameH], [p.x + ox + 3, p.y + 18]], colA);
       pxPoly(g, [[p.x + ox - 1, p.y + 18], [p.x + ox, p.y + 18 + Math.round(flameH * 0.62)], [p.x + ox + 1, p.y + 18]], colB);
     }
 
     g.drawImage(sprite, Math.round(p.x - sprite.width / 2), Math.round(p.y - sprite.height / 2));
+
+    if (state.dashActive) {
+      g.strokeStyle = '#67e8f9';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(p.x, p.y, 24, 0, Math.PI * 2);
+      g.stroke();
+    }
 
     if (state.shieldRatio > 0) {
       g.strokeStyle = '#38bdf8';
@@ -1568,6 +1711,130 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       g.fillRect(p.x - 7, p.y - 8, 14, 14);
       g.fillStyle = '#f97316';
       g.fillRect(p.x - 4, p.y - 3, 8, 3);
+    } else if (e.kind === 'kamikaze') {
+      // Darting crimson-orange Kamikaze Swarmer with red lock-on dive telegraph
+      if (e.diveTelegraph && e.diveTargetX !== undefined && e.diveTargetZ !== undefined) {
+        const tp = this.worldToBuf(e.diveTargetX, e.diveTargetZ);
+        const blink = Math.floor(e.age * 24) % 2 === 0;
+        g.strokeStyle = blink ? '#ef4444' : '#facc15';
+        g.lineWidth = blink ? 2 : 1;
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(tp.x, tp.y);
+        g.stroke();
+      }
+      pxPoly(g, [[p.x, p.y + 15], [p.x - 10, p.y - 8], [p.x, p.y - 4], [p.x + 10, p.y - 8]], '#08091a');
+      pxPoly(g, [[p.x, p.y + 13], [p.x - 8, p.y - 6], [p.x, p.y - 3], [p.x + 8, p.y - 6]], e.hitFlash > 0 ? '#ffffff' : '#ef4444');
+      pxPoly(g, [[p.x, p.y + 10], [p.x - 4, p.y - 2], [p.x + 4, p.y - 2]], '#f97316');
+      g.fillStyle = '#fef08a';
+      g.fillRect(p.x - 2, p.y - 1, 4, 5);
+    } else if (e.kind === 'beamCruiser') {
+      // Violet armored Beam Cruiser with vertical telegraph corridor & firing laser!
+      if (e.beamState === 'telegraph') {
+        const blink = Math.floor(e.age * 20) % 2 === 0;
+        g.fillStyle = blink ? 'rgba(217, 70, 239, 0.28)' : 'rgba(217, 70, 239, 0.12)';
+        g.fillRect(p.x - 10, p.y + 14, 20, this.bh - p.y);
+        g.fillStyle = blink ? '#f0abfc' : '#a855f7';
+        g.fillRect(p.x - 1, p.y + 14, 2, this.bh - p.y);
+      } else if (e.beamState === 'firing') {
+        g.fillStyle = 'rgba(192, 38, 211, 0.45)';
+        g.fillRect(p.x - 12, p.y + 14, 24, this.bh - p.y);
+        g.fillStyle = '#e879f9';
+        g.fillRect(p.x - 7, p.y + 14, 14, this.bh - p.y);
+        g.fillStyle = '#ffffff';
+        g.fillRect(p.x - 3, p.y + 14, 6, this.bh - p.y);
+      }
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 18, p.y - 14, 36, 28);
+      g.fillStyle = e.hitFlash > 0 ? '#ffffff' : '#581c87';
+      g.fillRect(p.x - 16, p.y - 12, 32, 24);
+      g.fillStyle = '#a855f7';
+      g.fillRect(p.x - 13, p.y - 9, 26, 16);
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(p.x - 16, p.y - 6, 6, 18);
+      g.fillRect(p.x + 10, p.y - 6, 6, 18);
+      g.fillStyle = e.beamState === 'firing' ? '#ffffff' : '#f0abfc';
+      g.fillRect(p.x - 5, p.y + 5, 10, 10);
+    } else if (e.kind === 'splitter') {
+      // Spinning emerald hex-core Splitter Drone
+      g.save();
+      g.translate(p.x, p.y);
+      g.rotate(e.age * 2.4);
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        pts.push([Math.round(Math.cos(a) * 14), Math.round(Math.sin(a) * 14)]);
+      }
+      pxPoly(g, pts, '#08091a');
+      const inner: [number, number][] = pts.map(([x, y]) => [Math.round(x * 0.8), Math.round(y * 0.8)]);
+      pxPoly(g, inner, e.hitFlash > 0 ? '#ffffff' : '#059669');
+      g.fillStyle = '#34d399';
+      g.fillRect(-5, -5, 10, 10);
+      g.fillStyle = '#ecfdf5';
+      g.fillRect(-2, -2, 4, 4);
+      g.restore();
+    } else if (e.kind === 'bomber') {
+      // Translucent cloaking Stealth Delta Bomber
+      g.save();
+      g.globalAlpha = Math.max(0.24, Math.min(1, e.cloakAlpha ?? 1));
+      pxPoly(g, [[p.x, p.y + 15], [p.x - 19, p.y - 8], [p.x - 6, p.y - 14], [p.x + 6, p.y - 14], [p.x + 19, p.y - 8]], '#08091a');
+      pxPoly(g, [[p.x, p.y + 12], [p.x - 16, p.y - 7], [p.x - 5, p.y - 12], [p.x + 5, p.y - 12], [p.x + 16, p.y - 7]], e.hitFlash > 0 ? '#ffffff' : '#312e81');
+      pxPoly(g, [[p.x, p.y + 8], [p.x - 10, p.y - 5], [p.x + 10, p.y - 5]], '#6366f1');
+      g.fillStyle = '#38bdf8';
+      g.fillRect(p.x - 4, p.y - 3, 8, 4);
+      g.fillStyle = '#f43f5e';
+      g.fillRect(p.x - 11, p.y - 6, 3, 3);
+      g.fillRect(p.x + 8, p.y - 6, 3, 3);
+      g.restore();
+    } else if (e.kind === 'cargo') {
+      // Gleaming Golden Supply Convoy Freighter
+      const dir = e.vx >= 0 ? 1 : -1;
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 22, p.y - 12, 44, 24);
+      g.fillStyle = e.hitFlash > 0 ? '#ffffff' : '#b45309';
+      g.fillRect(p.x - 20, p.y - 10, 40, 20);
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 16, p.y - 8, 32, 16);
+      g.fillStyle = '#fef9c3';
+      g.fillRect(p.x - 12, p.y - 6, 10, 5);
+      g.fillRect(p.x + 2, p.y - 6, 10, 5);
+      // Glowing cargo beacon & exhaust
+      g.fillStyle = '#38bdf8';
+      g.fillRect(dir > 0 ? p.x + 12 : p.x - 17, p.y - 4, 5, 8);
+      g.fillStyle = '#f97316';
+      g.fillRect(dir > 0 ? p.x - 26 : p.x + 20, p.y - 4, 6, 8);
+    } else if (e.kind === 'miniboss') {
+      // Crimson & Gold Swept-Wing Sector Ace Mini-Boss with animated halo
+      g.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(p.x, p.y, 32 + Math.round(Math.sin(e.age * 8) * 2), 0, Math.PI * 2);
+      g.stroke();
+      pxPoly(g, [
+        [p.x, p.y + 28],
+        [p.x - 36, p.y - 4],
+        [p.x - 28, p.y - 22],
+        [p.x - 10, p.y - 14],
+        [p.x + 10, p.y - 14],
+        [p.x + 28, p.y - 22],
+        [p.x + 36, p.y - 4],
+      ], '#08091a');
+      pxPoly(g, [
+        [p.x, p.y + 25],
+        [p.x - 33, p.y - 4],
+        [p.x - 25, p.y - 19],
+        [p.x - 9, p.y - 12],
+        [p.x + 9, p.y - 12],
+        [p.x + 25, p.y - 19],
+        [p.x + 33, p.y - 4],
+      ], e.hitFlash > 0 ? '#ffffff' : '#991b1b');
+      pxPoly(g, [[p.x, p.y + 20], [p.x - 16, p.y - 8], [p.x + 16, p.y - 8]], '#ef4444');
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 24, p.y - 12, 8, 6);
+      g.fillRect(p.x + 16, p.y - 12, 8, 6);
+      g.fillRect(p.x - 6, p.y - 6, 12, 10);
+      g.fillStyle = '#fef9c3';
+      g.fillRect(p.x - 3, p.y - 3, 6, 5);
     } else {
       const sp =
         e.kind === 'frigate'
@@ -1582,13 +1849,105 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
     }
 
-    if ((e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier') && e.hp < e.maxHp) {
-      const w = e.kind === 'carrier' ? 40 : e.kind === 'frigate' || e.kind === 'shielded' ? 34 : 22;
+    if (
+      (e.kind === 'frigate' ||
+        e.kind === 'turret' ||
+        e.kind === 'shielded' ||
+        e.kind === 'carrier' ||
+        e.kind === 'beamCruiser' ||
+        e.kind === 'cargo' ||
+        e.kind === 'miniboss') &&
+      e.hp < e.maxHp
+    ) {
+      const w = e.kind === 'miniboss' ? 54 : e.kind === 'carrier' ? 40 : e.kind === 'cargo' ? 38 : e.kind === 'frigate' || e.kind === 'shielded' || e.kind === 'beamCruiser' ? 34 : 22;
       const ratio = Math.max(0, e.hp / Math.max(1, e.maxHp));
       g.fillStyle = '#08091a';
       g.fillRect(p.x - Math.round(w / 2) - 1, p.y - 26, w + 2, 5);
-      g.fillStyle = e.kind === 'shielded' ? '#38bdf8' : '#f97316';
+      g.fillStyle = e.kind === 'shielded' ? '#38bdf8' : e.kind === 'cargo' ? '#facc15' : e.kind === 'beamCruiser' ? '#e879f9' : '#f97316';
       g.fillRect(p.x - Math.round(w / 2), p.y - 25, Math.round(w * ratio), 3);
+    }
+  }
+
+  private drawHazard(g: CanvasRenderingContext2D, h: CanvasHazardView): void {
+    const p = this.worldToBuf(h.x, h.z);
+    if (h.kind === 'asteroidWall') {
+      const sp = this.asteroids[h.id % this.asteroids.length];
+      const sz = Math.round(sp.width * 1.15);
+      g.drawImage(sp, Math.round(p.x - sz / 2), Math.round(p.y - sz / 2), sz, sz);
+      if (h.hitFlash > 0) {
+        g.fillStyle = 'rgba(255,255,255,0.5)';
+        this.fillPixelCircle(g, p.x, p.y, 12);
+      }
+    } else if (h.kind === 'laserGate') {
+      const pL = this.worldToBuf(h.x - h.width * 0.5, h.z);
+      const pR = this.worldToBuf(h.x + h.width * 0.5, h.z);
+      const pulse = Math.floor(h.age * 16) % 2;
+      // Pulsing horizontal crimson laser beam between twin pylons
+      g.fillStyle = 'rgba(239, 68, 68, 0.45)';
+      g.fillRect(pL.x, p.y - 5 - pulse, Math.max(4, pR.x - pL.x), 10 + pulse * 2);
+      g.fillStyle = '#f43f5e';
+      g.fillRect(pL.x, p.y - 2, Math.max(4, pR.x - pL.x), 4);
+      g.fillStyle = '#fef08a';
+      g.fillRect(pL.x, p.y - 1, Math.max(4, pR.x - pL.x), 2);
+      for (const px of [pL.x, pR.x]) {
+        g.fillStyle = '#08091a';
+        g.fillRect(px - 8, p.y - 9, 16, 18);
+        g.fillStyle = h.hitFlash > 0 ? '#ffffff' : '#475569';
+        g.fillRect(px - 6, p.y - 7, 12, 14);
+        g.fillStyle = '#ef4444';
+        g.fillRect(px - 3, p.y - 4, 6, 8);
+      }
+    } else if (h.kind === 'plasmaVent') {
+      // Solar plasma vent: telegraph warning ring -> downward fiery jet!
+      if (h.telegraph) {
+        const blink = Math.floor(h.age * 20) % 2 === 0;
+        g.strokeStyle = blink ? '#facc15' : '#f97316';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(p.x, p.y, 20 + Math.round(Math.sin(h.age * 18) * 3), 0, Math.PI * 2);
+        g.stroke();
+      } else if (h.active) {
+        g.fillStyle = 'rgba(249, 115, 22, 0.42)';
+        pxPoly(g, [[p.x - 10, p.y + 8], [p.x + 10, p.y + 8], [p.x + 28, p.y + 115], [p.x - 28, p.y + 115]], 'rgba(249, 115, 22, 0.42)');
+        pxPoly(g, [[p.x - 5, p.y + 8], [p.x + 5, p.y + 8], [p.x + 15, p.y + 105], [p.x - 15, p.y + 105]], '#facc15');
+        pxPoly(g, [[p.x - 2, p.y + 8], [p.x + 2, p.y + 8], [p.x + 6, p.y + 85], [p.x - 6, p.y + 85]], '#ffffff');
+      }
+      g.fillStyle = '#08091a';
+      this.fillPixelCircle(g, p.x, p.y, 13);
+      g.fillStyle = h.hitFlash > 0 ? '#ffffff' : '#7c2d12';
+      this.fillPixelCircle(g, p.x, p.y, 11);
+      g.fillStyle = h.active ? '#fef08a' : '#f97316';
+      this.fillPixelCircle(g, p.x, p.y, 6);
+    } else if (h.kind === 'cryoShard') {
+      // Giant faceted shattering ice crystal
+      pxPoly(g, [[p.x, p.y - 18], [p.x + 13, p.y - 4], [p.x + 9, p.y + 16], [p.x - 9, p.y + 16], [p.x - 13, p.y - 4]], '#08091a');
+      pxPoly(g, [[p.x, p.y - 15], [p.x + 10, p.y - 3], [p.x + 7, p.y + 13], [p.x - 7, p.y + 13], [p.x - 10, p.y - 3]], h.hitFlash > 0 ? '#ffffff' : '#0284c7');
+      pxPoly(g, [[p.x, p.y - 10], [p.x + 6, p.y], [p.x, p.y + 10], [p.x - 6, p.y]], '#67e8f9');
+      g.fillStyle = '#ffffff';
+      g.fillRect(p.x - 2, p.y - 5, 3, 7);
+    } else {
+      // Swirling Void Gravity Portal
+      for (let i = 0; i < 3; i++) {
+        const r = 10 + i * 7 + Math.round(Math.sin(h.age * 8 + i) * 2);
+        g.strokeStyle = i === 0 ? '#facc15' : i === 1 ? '#c084fc' : 'rgba(147, 51, 234, 0.5)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(p.x, p.y, r, h.age * (2 + i), h.age * (2 + i) + Math.PI * 1.45);
+        g.stroke();
+      }
+      g.fillStyle = h.hitFlash > 0 ? '#ffffff' : '#090218';
+      this.fillPixelCircle(g, p.x, p.y, 8);
+      g.fillStyle = '#e879f9';
+      g.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+
+    if (h.hp < h.maxHp) {
+      const w = 26;
+      const ratio = Math.max(0, h.hp / Math.max(1, h.maxHp));
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 14, p.y - 22, w + 2, 4);
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 13, p.y - 21, Math.round(w * ratio), 2);
     }
   }
 
@@ -2134,13 +2493,21 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
           g.fillRect(p.x - 2, p.y - 6, 4, 11);
           g.fillStyle = '#ffffff';
           g.fillRect(p.x - 1, p.y - 5, 2, 7);
-        } else if (pr.kind === 'flak') {
-          g.fillStyle = 'rgba(249, 115, 22, 0.5)';
-          g.fillRect(p.x - 3, p.y - 6, 6, 12);
-          g.fillStyle = '#fb923c';
-          g.fillRect(p.x - 2, p.y - 5, 4, 9);
+        } else if (pr.kind === 'flak' || pr.kind === 'rearFlak') {
+          g.fillStyle = pr.kind === 'rearFlak' ? 'rgba(245, 158, 11, 0.55)' : 'rgba(249, 115, 22, 0.5)';
+          g.fillRect(p.x - 3, p.y - 5, 6, 10);
+          g.fillStyle = pr.kind === 'rearFlak' ? '#f59e0b' : '#fb923c';
+          g.fillRect(p.x - 2, p.y - 4, 4, 8);
           g.fillStyle = '#fef08a';
-          g.fillRect(p.x - 1, p.y - 4, 2, 6);
+          g.fillRect(p.x - 1, p.y - 3, 2, 5);
+        } else if (pr.kind === 'railgun') {
+          // Blinding high-velocity cyan-white piercing railgun lance!
+          g.fillStyle = 'rgba(56, 189, 248, 0.45)';
+          g.fillRect(p.x - 6, p.y - 26, 12, 52);
+          g.fillStyle = '#38bdf8';
+          g.fillRect(p.x - 3, p.y - 24, 6, 48);
+          g.fillStyle = '#ffffff';
+          g.fillRect(p.x - 1, p.y - 22, 2, 44);
         } else {
           g.fillStyle = pr.kind === 'overdrive' ? 'rgba(56, 189, 248, 0.5)' : 'rgba(14, 165, 233, 0.38)';
           g.fillRect(p.x - 4, p.y - 10, 8, 20);
@@ -2162,6 +2529,43 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
         g.fillRect(p.x - 1, p.y - 1, 3, 3);
       }
     }
+  }
+
+  private drawLightningArcs(g: CanvasRenderingContext2D, arcs: CanvasLightningArcView[]): void {
+    g.save();
+    for (const arc of arcs) {
+      const a = this.worldToBuf(arc.x1, arc.z1);
+      const b = this.worldToBuf(arc.x2, arc.z2);
+      const segments = 5;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const pts: Array<[number, number]> = [[a.x, a.y]];
+      for (let i = 1; i < segments; i++) {
+        const t = i / segments;
+        const jitter = (Math.random() - 0.5) * 14;
+        pts.push([Math.round(a.x + dx * t + nx * jitter), Math.round(a.y + dy * t + ny * jitter)]);
+      }
+      pts.push([b.x, b.y]);
+
+      g.globalAlpha = Math.max(0.15, Math.min(1, arc.alpha));
+      g.strokeStyle = '#c084fc';
+      g.lineWidth = 4;
+      g.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
+      g.stroke();
+
+      g.strokeStyle = '#67e8f9';
+      g.lineWidth = 2;
+      g.stroke();
+
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 1;
+      g.stroke();
+    }
+    g.restore();
   }
 
   private drawParticles(g: CanvasRenderingContext2D, state: CanvasRenderState): void {

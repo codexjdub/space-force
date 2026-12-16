@@ -56,6 +56,10 @@ export function createDefaultSave(): SaveData {
       mainCannon: 1,
       wingCannons: 0,
       missiles: 0,
+      teslaCoil: 0,
+      rearFlak: 0,
+      railgun: 0,
+      afterburner: 0,
       magnet: 1,
       shield: 1,
       laser: 1,
@@ -71,6 +75,10 @@ export function createDefaultSave(): SaveData {
     controlMode: 'follow',
     visualStyle: '3d',
   };
+}
+
+export function getMaxDroneSlots(save: SaveData): number {
+  return getShipDef(save.selectedShip).maxDrones || MAX_EQUIPPED_DRONES;
 }
 
 export function loadSave(): SaveData {
@@ -119,6 +127,11 @@ export function loadSave(): SaveData {
           .slice(0, 5)
       : [];
 
+    const selectedShip: ShipId = SHIPS.some((s) => s.id === parsed.selectedShip)
+      ? (parsed.selectedShip as ShipId)
+      : 'vanguard';
+    const maxSlots = getShipDef(selectedShip).maxDrones || MAX_EQUIPPED_DRONES;
+
     const drones: Record<DroneId, number> = { ...defaults.drones };
     if (parsed.drones && typeof parsed.drones === 'object') {
       for (const d of DRONES) {
@@ -135,13 +148,13 @@ export function loadSave(): SaveData {
               (id): id is DroneId => DRONES.some((d) => d.id === id) && drones[id as DroneId] > 0
             )
           )
-        ).slice(0, MAX_EQUIPPED_DRONES)
+        ).slice(0, maxSlots)
       : [];
 
     return {
       stars: typeof parsed.stars === 'number' && Number.isFinite(parsed.stars) ? Math.max(0, Math.floor(parsed.stars)) : defaults.stars,
       highScore: typeof parsed.highScore === 'number' ? Math.max(0, Math.floor(parsed.highScore)) : 0,
-      selectedShip: SHIPS.some((s) => s.id === parsed.selectedShip) ? (parsed.selectedShip as ShipId) : 'vanguard',
+      selectedShip,
       unlockedShips: Array.isArray(parsed.unlockedShips) && parsed.unlockedShips.length > 0
         ? (parsed.unlockedShips.filter((id): id is ShipId => SHIPS.some((s) => s.id === id)))
         : ['vanguard'],
@@ -294,7 +307,8 @@ export function buyDroneLevel(save: SaveData, id: DroneId): boolean {
   const wasOwned = save.drones[id] > 0;
   save.stars -= cost;
   save.drones[id] = save.drones[id] + 1;
-  if (!wasOwned && save.equippedDrones.length < MAX_EQUIPPED_DRONES && !save.equippedDrones.includes(id)) {
+  const maxSlots = getMaxDroneSlots(save);
+  if (!wasOwned && save.equippedDrones.length < maxSlots && !save.equippedDrones.includes(id)) {
     save.equippedDrones.push(id);
   }
   persistSave(save);
@@ -302,7 +316,7 @@ export function buyDroneLevel(save: SaveData, id: DroneId): boolean {
 }
 
 /**
- * Toggles a drone in the wingman loadout. When both slots are full, equipping a new drone
+ * Toggles a drone in the wingman loadout. When all slots are full, equipping a new drone
  * replaces the oldest equipped one so the player never hits a dead end.
  */
 export function toggleDroneEquip(save: SaveData, id: DroneId): 'equipped' | 'unequipped' | 'locked' {
@@ -313,7 +327,8 @@ export function toggleDroneEquip(save: SaveData, id: DroneId): 'equipped' | 'une
     persistSave(save);
     return 'unequipped';
   }
-  if (save.equippedDrones.length >= MAX_EQUIPPED_DRONES) {
+  const maxSlots = getMaxDroneSlots(save);
+  while (save.equippedDrones.length >= maxSlots) {
     save.equippedDrones.shift();
   }
   save.equippedDrones.push(id);
@@ -322,8 +337,15 @@ export function toggleDroneEquip(save: SaveData, id: DroneId): 'equipped' | 'une
 }
 
 export function unlockOrSelectShip(save: SaveData, shipId: ShipId): 'selected' | 'unlocked' | 'locked' {
+  const clampDrones = () => {
+    const maxSlots = getMaxDroneSlots(save);
+    if (save.equippedDrones.length > maxSlots) {
+      save.equippedDrones = save.equippedDrones.slice(0, maxSlots);
+    }
+  };
   if (save.unlockedShips.includes(shipId)) {
     save.selectedShip = shipId;
+    clampDrones();
     persistSave(save);
     return 'selected';
   }
@@ -332,6 +354,7 @@ export function unlockOrSelectShip(save: SaveData, shipId: ShipId): 'selected' |
   if (totalMedals >= ship.medalUnlock) {
     save.unlockedShips.push(shipId);
     save.selectedShip = shipId;
+    clampDrones();
     persistSave(save);
     return 'unlocked';
   }
@@ -339,6 +362,7 @@ export function unlockOrSelectShip(save: SaveData, shipId: ShipId): 'selected' |
     save.stars -= ship.starCost;
     save.unlockedShips.push(shipId);
     save.selectedShip = shipId;
+    clampDrones();
     persistSave(save);
     return 'unlocked';
   }
@@ -372,6 +396,20 @@ export interface ComputedPlayerStats {
   missileDamage: number;
   missileInterval: number;
   missileCount: number;
+  teslaLevel: number;
+  teslaDamage: number;
+  teslaJumps: number;
+  teslaInterval: number;
+  rearFlakLevel: number;
+  rearFlakDamage: number;
+  rearFlakCount: number;
+  rearFlakInterval: number;
+  railgunLevel: number;
+  railgunDamage: number;
+  railgunInterval: number;
+  afterburnerLevel: number;
+  dashCooldown: number;
+  maxDrones: number;
   magnetRadius: number;
   shieldDuration: number;
   shieldCharges: number;
@@ -395,10 +433,15 @@ export function computePlayerStats(save: SaveData): ComputedPlayerStats {
   const maxHp = Math.round((100 + (u.hull - 1) * 35) * ship.hullMult);
   const mainBarrels = u.mainCannon >= 5 ? 4 : u.mainCannon >= 3 ? 3 : 2;
   const mainDamage = (10 + (u.mainCannon - 1) * 4) * ship.damageMult;
-  const mainFireInterval = Math.max(0.085, (0.175 - (u.mainCannon - 1) * 0.011) / ship.fireRateMult);
+  const mainFireInterval = Math.max(0.08, (0.175 - (u.mainCannon - 1) * 0.011) / ship.fireRateMult);
+  const valkyrieEnergyMult = ship.id === 'valkyrie' ? 0.78 : 1.0;
 
   const extra = hasCard(save, 'extraCharge') ? 1 : 0;
   const magnetCardMult = hasCard(save, 'magnetCore') ? 1.35 : 1.0;
+  const teslaLvl = u.teslaCoil ?? 0;
+  const rearLvl = u.rearFlak ?? 0;
+  const railLvl = u.railgun ?? 0;
+  const dashLvl = u.afterburner ?? 0;
 
   return {
     maxHp,
@@ -412,6 +455,20 @@ export function computePlayerStats(save: SaveData): ComputedPlayerStats {
     missileDamage: (26 + u.missiles * 10) * ship.damageMult,
     missileInterval: Math.max(0.75, 1.85 - u.missiles * 0.2),
     missileCount: u.missiles >= 4 ? 2 : 1,
+    teslaLevel: teslaLvl,
+    teslaDamage: (16 + teslaLvl * 8) * ship.damageMult,
+    teslaJumps: 2 + Math.floor(teslaLvl / 2),
+    teslaInterval: Math.max(0.65, (1.9 - teslaLvl * 0.22) * valkyrieEnergyMult),
+    rearFlakLevel: rearLvl,
+    rearFlakDamage: (8 + rearLvl * 4) * ship.damageMult,
+    rearFlakCount: rearLvl >= 4 ? 4 : rearLvl >= 2 ? 3 : 2,
+    rearFlakInterval: Math.max(0.28, 0.64 - rearLvl * 0.065),
+    railgunLevel: railLvl,
+    railgunDamage: (38 + railLvl * 18) * ship.damageMult,
+    railgunInterval: Math.max(0.95, (2.75 - railLvl * 0.3) * valkyrieEnergyMult),
+    afterburnerLevel: dashLvl,
+    dashCooldown: Math.max(2.2, 5.4 - Math.max(0, dashLvl - 1) * 0.75),
+    maxDrones: ship.maxDrones || MAX_EQUIPPED_DRONES,
     magnetRadius: (3.2 + (u.magnet - 1) * 1.15) * ship.magnetMult * magnetCardMult,
     shieldDuration: 4.5 + (u.shield - 1) * 1.1,
     shieldCharges: 1 + Math.floor(u.shield / 2) + extra,

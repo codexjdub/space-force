@@ -3,7 +3,6 @@ import {
   DRONES,
   ENDLESS_STAGE_DEF,
   ENDLESS_STAGE_ID,
-  MAX_EQUIPPED_DRONES,
   PILOT_CARDS,
   SHIPS,
   STAGES,
@@ -29,6 +28,7 @@ import {
   computePlayerStats,
   countMedals,
   getDroneNextCost,
+  getMaxDroneSlots,
   getTotalMedals,
   isDifficultyUnlocked,
   isStageUnlocked,
@@ -49,6 +49,10 @@ const UPGRADE_TONE: Record<UpgradeKey, 'emerald' | 'amber'> = {
   mainCannon: 'amber',
   wingCannons: 'emerald',
   missiles: 'amber',
+  teslaCoil: 'emerald',
+  rearFlak: 'amber',
+  railgun: 'emerald',
+  afterburner: 'emerald',
   magnet: 'amber',
   shield: 'emerald',
   laser: 'amber',
@@ -60,6 +64,10 @@ const PIXEL_UPGRADE_ICONS: Record<UpgradeKey, string> = {
   mainCannon: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="1" y="5" width="7" height="6" fill="#94a3b8"/><rect x="2" y="6" width="5" height="2" fill="#e2e8f0"/><rect x="8" y="6" width="5" height="4" fill="#64748b"/><rect x="8" y="6" width="5" height="1" fill="#cbd5e1"/><rect x="13" y="7" width="2" height="2" fill="#fbbf24"/><rect x="3" y="11" width="4" height="3" fill="#475569"/></svg>`,
   wingCannons: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="3" width="8" height="3" fill="#94a3b8"/><rect x="2" y="3" width="8" height="1" fill="#e2e8f0"/><rect x="10" y="4" width="4" height="1" fill="#38bdf8"/><rect x="2" y="10" width="8" height="3" fill="#94a3b8"/><rect x="2" y="10" width="8" height="1" fill="#e2e8f0"/><rect x="10" y="11" width="4" height="1" fill="#38bdf8"/><rect x="3" y="6" width="4" height="4" fill="#475569"/><rect x="4" y="7" width="2" height="2" fill="#4ade80"/></svg>`,
   missiles: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="2" fill="#ef4444"/><rect x="5" y="3" width="6" height="7" fill="#e2e8f0"/><rect x="5" y="3" width="2" height="7" fill="#ffffff"/><rect x="3" y="8" width="2" height="4" fill="#dc2626"/><rect x="11" y="8" width="2" height="4" fill="#dc2626"/><rect x="6" y="10" width="4" height="2" fill="#64748b"/><rect x="6" y="12" width="4" height="2" fill="#f59e0b"/><rect x="7" y="14" width="2" height="1" fill="#fef08a"/></svg>`,
+  teslaCoil: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="8" y="1" width="4" height="2" fill="#67e8f9"/><rect x="6" y="3" width="4" height="3" fill="#c084fc"/><rect x="4" y="6" width="8" height="2" fill="#67e8f9"/><rect x="7" y="8" width="4" height="3" fill="#c084fc"/><rect x="5" y="11" width="4" height="4" fill="#ffffff"/><rect x="6" y="6" width="4" height="2" fill="#ffffff"/></svg>`,
+  rearFlak: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="5" y="2" width="6" height="4" fill="#64748b"/><rect x="6" y="3" width="4" height="2" fill="#e2e8f0"/><rect x="3" y="7" width="3" height="4" fill="#f59e0b"/><rect x="10" y="7" width="3" height="4" fill="#f59e0b"/><rect x="6" y="8" width="4" height="5" fill="#fb923c"/><rect x="7" y="9" width="2" height="3" fill="#fef08a"/><rect x="2" y="11" width="2" height="3" fill="#fef08a"/><rect x="12" y="11" width="2" height="3" fill="#fef08a"/></svg>`,
+  railgun: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="5" y="1" width="6" height="14" fill="#0284c7"/><rect x="6" y="1" width="4" height="14" fill="#38bdf8"/><rect x="7" y="1" width="2" height="14" fill="#ffffff"/><rect x="2" y="10" width="3" height="5" fill="#64748b"/><rect x="11" y="10" width="3" height="5" fill="#64748b"/><rect x="3" y="6" width="2" height="3" fill="#bae6fd"/><rect x="11" y="6" width="2" height="3" fill="#bae6fd"/></svg>`,
+  afterburner: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="4" fill="#e2e8f0"/><rect x="4" y="4" width="8" height="4" fill="#38bdf8"/><rect x="5" y="8" width="6" height="3" fill="#0ea5e9"/><rect x="6" y="11" width="4" height="3" fill="#67e8f9"/><rect x="7" y="14" width="2" height="2" fill="#ffffff"/><rect x="7" y="5" width="2" height="6" fill="#ffffff"/></svg>`,
   magnet: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="2" width="3" height="9" fill="#ef4444"/><rect x="11" y="2" width="3" height="9" fill="#38bdf8"/><rect x="2" y="2" width="3" height="3" fill="#e2e8f0"/><rect x="11" y="2" width="3" height="3" fill="#e2e8f0"/><rect x="3" y="11" width="10" height="3" fill="#94a3b8"/><rect x="5" y="10" width="6" height="2" fill="#0c1518"/><rect x="7" y="4" width="2" height="2" fill="#facc15"/></svg>`,
   shield: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="5" y="1" width="6" height="2" fill="#38bdf8"/><rect x="3" y="3" width="10" height="2" fill="#0ea5e9"/><rect x="2" y="5" width="12" height="6" fill="#0284c7"/><rect x="3" y="11" width="10" height="2" fill="#0ea5e9"/><rect x="5" y="13" width="6" height="2" fill="#38bdf8"/><rect x="5" y="5" width="6" height="6" fill="#bae6fd"/><rect x="7" y="6" width="2" height="4" fill="#ffffff"/></svg>`,
   laser: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="14" fill="#f43f5e"/><rect x="7" y="1" width="2" height="14" fill="#fecdd3"/><rect x="3" y="5" width="10" height="2" fill="#fbbf24"/><rect x="4" y="11" width="8" height="2" fill="#fbbf24"/><rect x="7" y="5" width="2" height="2" fill="#ffffff"/></svg>`,
@@ -769,6 +777,7 @@ export class SpaceForceUI {
                     <span><span class="keycap">LB/A</span> Shield</span>
                     <span><span class="keycap">RB/X</span> Laser</span>
                     <span><span class="keycap">RT/B</span> Bomb</span>
+                    ${stats.afterburnerLevel > 0 ? `<span><span class="keycap">LT/Y</span> Dash</span>` : ''}
                     <span><span class="keycap">START</span> Pause</span>
                   `
                   : `
@@ -776,6 +785,7 @@ export class SpaceForceUI {
                     <span><span class="keycap">1</span> Shield</span>
                     <span><span class="keycap">2</span> Laser</span>
                     <span><span class="keycap">3</span> Bomb</span>
+                    ${stats.afterburnerLevel > 0 ? `<span><span class="keycap">SHIFT</span> Dash</span>` : ''}
                     <span><span class="keycap">P</span> Pause</span>
                   `
               }
@@ -1068,11 +1078,12 @@ export class SpaceForceUI {
       `;
     }).join('');
 
+    const maxDroneSlots = getMaxDroneSlots(this.save);
     return `
       ${upgradesHtml}
       <div class="hangar-section-head">
         <span>WINGMAN DRONES</span>
-        <span class="drone-slot-pill">${this.save.equippedDrones.length} / ${MAX_EQUIPPED_DRONES} EQUIPPED</span>
+        <span class="drone-slot-pill">${this.save.equippedDrones.length} / ${maxDroneSlots} EQUIPPED</span>
       </div>
       ${dronesHtml}
     `;
@@ -1108,7 +1119,7 @@ export class SpaceForceUI {
           <div class="ship-card-head">
             <div>
               <div class="ship-name">${ship.name}</div>
-              <div class="ship-role">${ship.role}</div>
+              <div class="ship-role">${ship.role}${ship.maxDrones > 2 ? ` · ${ship.maxDrones} DRONE SLOTS` : ''}</div>
             </div>
             <button class="ship-action-btn ${actionClass}" data-select-ship="${ship.id}" ${actionDisabled ? 'disabled' : ''}>
               ${actionText}
@@ -1256,6 +1267,7 @@ export class SpaceForceUI {
         if (res === 'unlocked') this.audio.playUpgradeBuy();
         else if (res === 'selected') this.audio.playUiClick();
         this.engine?.setHangarPreview(this.save.selectedShip, this.selectedStageId);
+        this.engine?.syncDrones(this.save);
         this.renderHangar();
       });
     });
@@ -1267,6 +1279,7 @@ export class SpaceForceUI {
 
   private renderHudShell(): void {
     const isPixel = this.save.visualStyle === 'pixel';
+    const hasDash = (this.save.upgrades.afterburner ?? 0) > 0;
     const shieldSvg = isPixel
       ? PIXEL_UPGRADE_ICONS.shield
       : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/></svg>`;
@@ -1276,6 +1289,9 @@ export class SpaceForceUI {
     const bombSvg = isPixel
       ? PIXEL_UPGRADE_ICONS.megaBomb
       : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2"><circle cx="12" cy="13" r="7"/><path d="M12 6V2M17 7l2-2M7 7L5 5"/></svg>`;
+    const dashSvg = isPixel
+      ? PIXEL_UPGRADE_ICONS.afterburner
+      : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#67e8f9" stroke-width="2"><path d="M12 2l5 10h-3l2 10-7-11h3L12 2z"/></svg>`;
 
     this.uiRoot.innerHTML = `
       <div class="hud-shell">
@@ -1352,6 +1368,14 @@ export class SpaceForceUI {
               ${bombSvg}
               <span class="powerup-label">Bomb</span>
             </button>
+
+            <button class="powerup-btn" id="btn-ability-dash" style="display: ${hasDash ? '' : 'none'}" title="Afterburner Dash (Shift / Space / LT / Y)">
+              <span class="powerup-key">${this.gamepadConnected ? 'LT' : 'SHF'}</span>
+              <span class="powerup-count" id="count-dash">RDY</span>
+              ${dashSvg}
+              <span class="powerup-label">Dash</span>
+              <div class="powerup-active-bar" id="bar-dash" style="width: 100%"></div>
+            </button>
           </div>
         </div>
       </div>
@@ -1361,6 +1385,7 @@ export class SpaceForceUI {
     this.uiRoot.querySelector('#btn-ability-shield')?.addEventListener('click', () => this.engine?.activateShield());
     this.uiRoot.querySelector('#btn-ability-laser')?.addEventListener('click', () => this.engine?.activateLaser());
     this.uiRoot.querySelector('#btn-ability-bomb')?.addEventListener('click', () => this.engine?.activateMegaBomb());
+    this.uiRoot.querySelector('#btn-ability-dash')?.addEventListener('click', () => this.engine?.activateDash());
   }
 
   private updateHudDom(s: HudSnapshot): void {
@@ -1443,10 +1468,18 @@ export class SpaceForceUI {
     if (bossBox) {
       if (s.bossName) {
         bossBox.style.display = 'block';
+        bossBox.classList.remove('mini-boss');
         const bName = q('#hud-boss-name');
         if (bName) bName.textContent = `${s.bossName} · PHASE ${s.bossPhase}`;
         const bFill = q('#hud-boss-fill');
         if (bFill) bFill.style.width = `${Math.max(0, (s.bossHp / Math.max(1, s.bossMaxHp)) * 100)}%`;
+      } else if (s.miniBossName) {
+        bossBox.style.display = 'block';
+        bossBox.classList.add('mini-boss');
+        const bName = q('#hud-boss-name');
+        if (bName) bName.textContent = `${s.miniBossName} · ELITE ACE`;
+        const bFill = q('#hud-boss-fill');
+        if (bFill) bFill.style.width = `${Math.max(0, (s.miniBossHp / Math.max(1, s.miniBossMaxHp)) * 100)}%`;
       } else {
         bossBox.style.display = 'none';
       }
@@ -1477,6 +1510,17 @@ export class SpaceForceUI {
 
     const btnBomb = this.uiRoot.querySelector<HTMLButtonElement>('#btn-ability-bomb');
     if (btnBomb) btnBomb.disabled = s.bombCharges <= 0;
+
+    const btnDash = this.uiRoot.querySelector<HTMLButtonElement>('#btn-ability-dash');
+    if (btnDash) {
+      btnDash.style.display = s.hasAfterburner ? '' : 'none';
+      btnDash.disabled = s.dashCooldownRatio > 0 && !s.dashActive;
+      btnDash.classList.toggle('active-ability', s.dashActive);
+      const cDash = q('#count-dash');
+      if (cDash) cDash.textContent = s.dashActive ? 'GO!' : s.dashCooldownRatio > 0 ? `${Math.ceil(s.dashCooldownRatio * 100)}%` : 'RDY';
+      const barDash = q('#bar-dash');
+      if (barDash) barDash.style.width = `${Math.round((1 - s.dashCooldownRatio) * 100)}%`;
+    }
   }
 
   private appendPauseModal(): void {

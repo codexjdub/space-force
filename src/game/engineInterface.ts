@@ -1,4 +1,4 @@
-import type { ControlMode, DifficultyId, DroneId, HudSnapshot, MissionResult, SaveData, ShipId, StageDef } from '../types';
+import type { ControlMode, DifficultyId, DroneId, HazardKind, HudSnapshot, MissionResult, SaveData, ShipId, StageDef } from '../types';
 import type { EnemyKind, PickupKind } from './models';
 
 export type GamepadMenuAction =
@@ -32,6 +32,7 @@ export interface IGameEngine {
   activateShield(): boolean;
   activateLaser(): boolean;
   activateMegaBomb(): boolean;
+  activateDash(): boolean;
   dispose(): void;
 }
 
@@ -51,7 +52,7 @@ export interface CanvasProjectileView {
   vx: number;
   vz: number;
   fromPlayer: boolean;
-  kind: 'main' | 'overdrive' | 'wing' | 'flak' | 'missile' | 'enemy' | 'enemyHeavy';
+  kind: 'main' | 'overdrive' | 'wing' | 'flak' | 'rearFlak' | 'railgun' | 'missile' | 'enemy' | 'enemyHeavy';
   age: number;
 }
 
@@ -67,6 +68,26 @@ export interface CanvasEnemyView {
   age: number;
   hitFlash: number;
   aimAngle: number;
+  beamState?: 'idle' | 'telegraph' | 'firing';
+  cloakAlpha?: number;
+  diveTelegraph?: boolean;
+  diveTargetX?: number;
+  diveTargetZ?: number;
+}
+
+export interface CanvasHazardView {
+  id: number;
+  kind: HazardKind;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  width: number;
+  age: number;
+  active: boolean;
+  telegraph: boolean;
+  hitFlash: number;
 }
 
 export interface CanvasBossSubPartView {
@@ -136,6 +157,14 @@ export interface CanvasParticleView {
   vrot?: number;
 }
 
+export interface CanvasLightningArcView {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  alpha: number;
+}
+
 export interface CanvasRenderState {
   mode: 'hangar' | 'playing' | 'paused' | 'debrief';
   time: number;
@@ -152,16 +181,19 @@ export interface CanvasRenderState {
   shieldRatio: number;
   laserActive: boolean;
   overdriveActive: boolean;
+  dashActive: boolean;
   screenShake: number;
   flashAlpha: number;
   flashColor: string;
   projectiles: CanvasProjectileView[];
   enemies: CanvasEnemyView[];
+  hazards: CanvasHazardView[];
   boss: CanvasBossView | null;
   stars: CanvasStarView[];
   astronauts: CanvasAstronautView[];
   pickups: CanvasPickupView[];
   particles: CanvasParticleView[];
+  lightningArcs: CanvasLightningArcView[];
   drones: CanvasDroneView[];
 }
 

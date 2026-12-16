@@ -15,6 +15,7 @@ import {
   getStageDef,
   type ControlMode,
   type DifficultyId,
+  type HazardKind,
   type MissionResult,
   type PilotCardId,
   type SaveData,
@@ -37,6 +38,7 @@ import {
   createBossModel,
   createDroneModel,
   createEnemyModel,
+  createHazardModel,
   createPickupMesh,
   createPlayerShipModel,
   createStarMesh,
@@ -44,6 +46,7 @@ import {
   type BossModelHandle,
   type DroneModelHandle,
   type EnemyKind,
+  type HazardModelHandle,
   type PickupKind,
   type PlayerModelHandle,
 } from './models';
@@ -77,6 +80,8 @@ interface Projectile {
   homing: boolean;
   life: number;
   grazed?: boolean;
+  piercing?: boolean;
+  hitIds?: Set<number>;
 }
 
 interface EnemyEntity {
@@ -85,6 +90,8 @@ interface EnemyEntity {
   mesh: THREE.Group;
   turretHead?: THREE.Object3D;
   spinPart?: THREE.Object3D;
+  beamMesh?: THREE.Mesh;
+  telegraphMesh?: THREE.Mesh;
   hpBarFill?: THREE.Mesh;
   hpBarGroup?: THREE.Group;
   x: number;
@@ -102,6 +109,41 @@ interface EnemyEntity {
   squadId: number | null;
   hitFlash: number;
   hoverTargetZ: number;
+  divePhase?: 'approach' | 'telegraph' | 'diving';
+  diveTimer?: number;
+  diveTargetX?: number;
+  diveTargetZ?: number;
+  diveVx?: number;
+  diveVz?: number;
+  beamState?: 'idle' | 'telegraph' | 'firing';
+  beamCycleTimer?: number;
+  beamHitCooldown?: number;
+  cargoDir?: number;
+}
+
+interface HazardEntity {
+  id: number;
+  kind: HazardKind;
+  handle: HazardModelHandle;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  width: number;
+  age: number;
+  speed: number;
+  active: boolean;
+  telegraph: boolean;
+  cycleTimer: number;
+  hitCooldown: number;
+  hitFlash: number;
+}
+
+interface LightningArc3D {
+  line: THREE.Line;
+  life: number;
+  maxLife: number;
 }
 
 interface BossSubPartRuntime {
@@ -238,7 +280,14 @@ export class SpaceForceEngine implements IGameEngine {
   private mainFireTimer = 0;
   private wingFireTimer = 0;
   private missileTimer = 0;
+  private teslaTimer = 0;
+  private rearFlakTimer = 0;
+  private railgunTimer = 0;
   private overdriveTimer = 0;
+  private dashTimer = 0;
+  private dashCooldownTimer = 0;
+  private dashDirX = 0;
+  private dashDirZ = -1;
 
   // Active abilities
   private shieldCharges = 1;
@@ -260,6 +309,7 @@ export class SpaceForceEngine implements IGameEngine {
   private astronautsTotal = 0;
   private astronautsRescued = 0;
   private nextEnemyId = 1;
+  private nextHazardId = 100000;
   private nextSquadId = 1;
   private squadRemaining = new Map<number, number>();
   private pendingSpawns: PendingSpawn[] = [];
@@ -284,6 +334,8 @@ export class SpaceForceEngine implements IGameEngine {
   // Active entities
   private projectiles: Projectile[] = [];
   private enemies: EnemyEntity[] = [];
+  private hazards: HazardEntity[] = [];
+  private lightningArcs: LightningArc3D[] = [];
   private boss: BossEntity | null = null;
   private stars: StarEntity[] = [];
   private astronauts: AstronautEntity[] = [];
@@ -299,6 +351,9 @@ export class SpaceForceEngine implements IGameEngine {
   private readonly overdriveBoltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   private readonly wingBoltMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
   private readonly flakBoltMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
+  private readonly rearFlakBoltMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  private readonly railgunGeo = new THREE.CylinderGeometry(0.14, 0.14, 3.2, 8);
+  private readonly railgunMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
   private readonly missileGeo = new THREE.ConeGeometry(0.14, 0.65, 6);
   private readonly missileMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
   private readonly enemyOrbGeo = new THREE.SphereGeometry(0.24, 8, 8);
@@ -607,7 +662,14 @@ export class SpaceForceEngine implements IGameEngine {
     this.mainFireTimer = 0.2;
     this.wingFireTimer = 0.35;
     this.missileTimer = 1.0;
+    this.teslaTimer = 0.65;
+    this.rearFlakTimer = 0.45;
+    this.railgunTimer = 1.1;
     this.overdriveTimer = 0;
+    this.dashTimer = 0;
+    this.dashCooldownTimer = 0;
+    this.dashDirX = 0;
+    this.dashDirZ = -1;
 
     this.shieldCharges = this.stats.shieldCharges;
     this.laserCharges = this.stats.laserCharges;
@@ -777,10 +839,13 @@ export class SpaceForceEngine implements IGameEngine {
       }
     }
 
-    // Massive damage to all enemies
+    // Massive damage to all enemies & hazards
     const bombDmg = this.stats.bombDamage;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       this.damageEnemy(this.enemies[i], bombDmg);
+    }
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      this.damageHazard(this.hazards[i], bombDmg);
     }
 
     // Heavy damage to boss & sub-parts
@@ -798,9 +863,77 @@ export class SpaceForceEngine implements IGameEngine {
     return true;
   }
 
+  public activateDash(): boolean {
+    if (
+      this.mode !== 'playing' ||
+      this.missionEnding ||
+      this.stats.afterburnerLevel <= 0 ||
+      this.dashCooldownTimer > 0 ||
+      this.dashTimer > 0
+    ) {
+      return false;
+    }
+
+    let dx = 0;
+    let dz = 0;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    if (this.keys.has('w') || this.keys.has('arrowup')) dz -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) dz += 1;
+    if (dx === 0 && dz === 0 && this.gamepadState) {
+      if (Math.hypot(this.gamepadState.moveX, this.gamepadState.moveZ) > 0.12) {
+        dx = this.gamepadState.moveX;
+        dz = this.gamepadState.moveZ;
+      }
+    }
+    if (dx === 0 && dz === 0 && Math.hypot(this.playerVx, this.playerVz) > 1.2) {
+      dx = this.playerVx;
+      dz = this.playerVz;
+    }
+    const len = Math.hypot(dx, dz);
+    if (len > 0.01) {
+      this.dashDirX = dx / len;
+      this.dashDirZ = dz / len;
+    } else {
+      this.dashDirX = 0;
+      this.dashDirZ = -1;
+    }
+
+    this.dashTimer = 0.28;
+    this.dashCooldownTimer = this.stats.dashCooldown;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.36);
+    this.screenShake = Math.max(this.screenShake, 0.22);
+    this.audio.playDash();
+    this.gamepad.rumble(110, 0.45, 0.35);
+    this.spawnShockwave(this.playerX, this.playerZ, 0x38bdf8, 10.5);
+
+    const blastDmg = 35 + this.stats.afterburnerLevel * 15;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (Math.hypot(e.x - this.playerX, e.z - this.playerZ) <= 3.8 + e.radius) {
+        this.damageEnemy(e, blastDmg);
+      }
+    }
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      if (Math.hypot(h.x - this.playerX, h.z - this.playerZ) <= 3.8 + h.radius) {
+        this.damageHazard(h, blastDmg);
+      }
+    }
+
+    this.emitWorldCallout('AFTERBURNER!', this.playerX, this.playerZ - 1.2, 'cyan');
+    this.emitHud();
+    return true;
+  }
+
   private clearCombatEntities(): void {
     for (const p of this.projectiles) this.worldGroup.remove(p.mesh);
     for (const e of this.enemies) this.worldGroup.remove(e.mesh);
+    for (const h of this.hazards) this.worldGroup.remove(h.handle.group);
+    for (const a of this.lightningArcs) {
+      this.worldGroup.remove(a.line);
+      a.line.geometry.dispose();
+    }
     for (const s of this.stars) this.worldGroup.remove(s.mesh);
     for (const a of this.astronauts) this.worldGroup.remove(a.handle.group);
     for (const pk of this.pickups) this.worldGroup.remove(pk.mesh);
@@ -811,6 +944,8 @@ export class SpaceForceEngine implements IGameEngine {
     }
     this.projectiles = [];
     this.enemies = [];
+    this.hazards = [];
+    this.lightningArcs = [];
     this.stars = [];
     this.astronauts = [];
     this.pickups = [];
@@ -848,6 +983,7 @@ export class SpaceForceEngine implements IGameEngine {
       if (k === '1' || k === 'q') this.activateShield();
       else if (k === '2' || k === 'e') this.activateLaser();
       else if (k === '3' || k === 'r') this.activateMegaBomb();
+      else if (k === 'shift' || k === ' ') this.activateDash();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
         e.preventDefault();
       }
@@ -949,6 +1085,7 @@ export class SpaceForceEngine implements IGameEngine {
       if (gp.shieldPressed) this.activateShield();
       if (gp.laserPressed) this.activateLaser();
       if (gp.bombPressed) this.activateMegaBomb();
+      if (gp.dashPressed) this.activateDash();
       if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
     } else {
       if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
@@ -1028,11 +1165,25 @@ export class SpaceForceEngine implements IGameEngine {
       }
     }
 
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      const mat = arc.line.material as THREE.LineBasicMaterial;
+      mat.opacity = Math.max(0, arc.life / arc.maxLife);
+      if (arc.life <= 0) {
+        this.worldGroup.remove(arc.line);
+        arc.line.geometry.dispose();
+        mat.dispose();
+        this.lightningArcs.splice(i, 1);
+      }
+    }
+
     this.updatePlayer(dt);
     this.updateDrones(dt);
     this.processSpawnQueue();
     this.updateWeapons(dt);
     this.updateProjectiles(dt);
+    this.updateHazards(dt);
     this.updateEnemies(dt);
     this.updateBoss(dt);
     this.updateStars(dt);
@@ -1101,33 +1252,44 @@ export class SpaceForceEngine implements IGameEngine {
     if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     if (this.laserTimer > 0) this.laserTimer = Math.max(0, this.laserTimer - dt);
-
-    // Keyboard input
-    let kx = 0;
-    let kz = 0;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1;
-    if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
-
-    // Gamepad analog / D-Pad input
-    const gx = this.gamepadState?.moveX ?? 0;
-    const gz = this.gamepadState?.moveZ ?? 0;
+    if (this.dashCooldownTimer > 0) this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
 
     const prevX = this.playerX;
     const prevZ = this.playerZ;
 
-    if (kx !== 0 || kz !== 0) {
-      const len = Math.hypot(kx, kz);
-      this.playerX += (kx / len) * this.stats.speed * dt;
-      this.playerZ += (kz / len) * this.stats.speed * dt;
-    } else if (gx !== 0 || gz !== 0) {
-      this.playerX += gx * this.stats.speed * dt;
-      this.playerZ += gz * this.stats.speed * dt;
-    } else if (this.usePointerControl && this.pointerActive) {
-      const followRate = Math.min(1, dt * 15);
-      this.playerX += (this.pointerWorldX - this.playerX) * followRate;
-      this.playerZ += (this.pointerWorldZ - this.playerZ) * followRate;
+    if (this.dashTimer > 0) {
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      const dashSpd = this.stats.speed * 2.6;
+      this.playerX += this.dashDirX * dashSpd * dt;
+      this.playerZ += this.dashDirZ * dashSpd * dt;
+      if (Math.random() < 0.7) {
+        this.spawnSpark(this.playerX, this.playerZ + 0.5, 0x67e8f9, 2);
+      }
+    } else {
+      // Keyboard input
+      let kx = 0;
+      let kz = 0;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1;
+      if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
+
+      // Gamepad analog / D-Pad input
+      const gx = this.gamepadState?.moveX ?? 0;
+      const gz = this.gamepadState?.moveZ ?? 0;
+
+      if (kx !== 0 || kz !== 0) {
+        const len = Math.hypot(kx, kz);
+        this.playerX += (kx / len) * this.stats.speed * dt;
+        this.playerZ += (kz / len) * this.stats.speed * dt;
+      } else if (gx !== 0 || gz !== 0) {
+        this.playerX += gx * this.stats.speed * dt;
+        this.playerZ += gz * this.stats.speed * dt;
+      } else if (this.usePointerControl && this.pointerActive) {
+        const followRate = Math.min(1, dt * 15);
+        this.playerX += (this.pointerWorldX - this.playerX) * followRate;
+        this.playerZ += (this.pointerWorldZ - this.playerZ) * followRate;
+      }
     }
 
     this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX));
@@ -1144,17 +1306,17 @@ export class SpaceForceEngine implements IGameEngine {
     this.playerModel.group.rotation.x += (targetPitch - this.playerModel.group.rotation.x) * Math.min(1, dt * 12);
     this.playerModel.group.rotation.y = 0;
 
-    // Blink during invulnerability
-    if (this.invulnTimer > 0 && this.shieldTimer <= 0) {
+    // Blink during invulnerability (stay solid during Shield or Afterburner Dash)
+    if (this.invulnTimer > 0 && this.shieldTimer <= 0 && this.dashTimer <= 0) {
       this.playerModel.group.visible = Math.floor(this.invulnTimer * 18) % 2 === 0;
     } else {
       this.playerModel.group.visible = true;
     }
 
-    // Thruster exhaust flicker
-    const thrustBoost = this.playerVz < -1 ? 1.3 : 1.0;
+    // Thruster exhaust flicker (surges during Afterburner Dash!)
+    const thrustBoost = this.dashTimer > 0 ? 2.4 : this.playerVz < -1 ? 1.3 : 1.0;
     for (const t of this.playerModel.thrusters) {
-      t.scale.set(1, (0.88 + Math.random() * 0.34) * thrustBoost, 1);
+      t.scale.set(this.dashTimer > 0 ? 1.35 : 1, (0.88 + Math.random() * 0.34) * thrustBoost, this.dashTimer > 0 ? 1.35 : 1);
     }
 
     // Shield dome animation
@@ -1242,6 +1404,15 @@ export class SpaceForceEngine implements IGameEngine {
       }
     }
 
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      const hw = h.kind === 'laserGate' ? h.width * 0.5 : h.radius;
+      if (h.z < this.playerZ - 0.2 && Math.abs(h.x - this.playerX) < beamHalfWidth + hw) {
+        this.damageHazard(h, dps * dt);
+        if (emitSparks) this.spawnSpark(this.playerX, h.z + 0.3, 0x7dd3fc, 2);
+      }
+    }
+
     if (this.boss && !this.boss.dying) {
       for (const sp of this.boss.subParts) {
         if (!sp.alive) continue;
@@ -1285,6 +1456,36 @@ export class SpaceForceEngine implements IGameEngine {
       if (this.missileTimer <= 0) {
         this.missileTimer = this.stats.missileInterval;
         this.fireMissiles();
+      }
+    }
+
+    // Tesla Arc Coil
+    if (this.stats.teslaLevel > 0) {
+      this.teslaTimer -= dt * rateBoost;
+      if (this.teslaTimer <= 0) {
+        if (this.fireTeslaCoil()) {
+          this.teslaTimer = this.stats.teslaInterval;
+        } else {
+          this.teslaTimer = 0.25;
+        }
+      }
+    }
+
+    // Rear Plasma Flak
+    if (this.stats.rearFlakLevel > 0) {
+      this.rearFlakTimer -= dt * rateBoost;
+      if (this.rearFlakTimer <= 0) {
+        this.rearFlakTimer = this.stats.rearFlakInterval;
+        this.fireRearFlak();
+      }
+    }
+
+    // Railgun Piercer
+    if (this.stats.railgunLevel > 0) {
+      this.railgunTimer -= dt * rateBoost;
+      if (this.railgunTimer <= 0) {
+        this.railgunTimer = this.stats.railgunInterval;
+        this.fireRailgun();
       }
     }
   }
@@ -1355,6 +1556,126 @@ export class SpaceForceEngine implements IGameEngine {
     this.audio.playMissile();
   }
 
+  private spawnLightning3D(x1: number, z1: number, x2: number, z2: number): void {
+    const pts: THREE.Vector3[] = [];
+    const segs = 6;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len;
+    const nz = dx / len;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const jitter = i === 0 || i === segs ? 0 : (Math.random() - 0.5) * 0.72;
+      pts.push(new THREE.Vector3(x1 + dx * t + nx * jitter, 0.32, z1 + dz * t + nz * jitter));
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 1 });
+    const line = new THREE.Line(geo, mat);
+    this.worldGroup.add(line);
+    this.lightningArcs.push({ line, life: 0.22, maxLife: 0.22 });
+  }
+
+  private fireTeslaCoil(): boolean {
+    const maxRange = 7.8;
+    const maxJumps = this.stats.teslaJumps;
+    const dmg = this.stats.teslaDamage;
+    const visited = new Set<number>();
+
+    type ZapTarget = { id: number; x: number; z: number; apply: () => void };
+    const candidates: ZapTarget[] = [];
+    for (const e of this.enemies) {
+      if (e.z < -13.2 || e.z > 10.5) continue;
+      candidates.push({ id: e.id, x: e.x, z: e.z, apply: () => this.damageEnemy(e, dmg) });
+    }
+    for (const h of this.hazards) {
+      if (h.z < -13.2 || h.z > 10.5) continue;
+      candidates.push({ id: h.id, x: h.x, z: h.z, apply: () => this.damageHazard(h, dmg) });
+    }
+    if (this.boss && !this.boss.dying) {
+      const b = this.boss;
+      candidates.push({ id: -1, x: b.x, z: b.z, apply: () => this.damageBossCore(b, dmg) });
+    }
+
+    let curX = this.playerX;
+    let curZ = this.playerZ - 0.5;
+    let hitCount = 0;
+
+    for (let jump = 0; jump < maxJumps; jump++) {
+      let best: ZapTarget | null = null;
+      let bestDist = maxRange;
+      for (const c of candidates) {
+        if (visited.has(c.id)) continue;
+        const d = Math.hypot(c.x - curX, c.z - curZ);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      if (!best) break;
+      visited.add(best.id);
+      this.spawnLightning3D(curX, curZ, best.x, best.z);
+      this.spawnSpark(best.x, best.z, 0x67e8f9, 4);
+      best.apply();
+      curX = best.x;
+      curZ = best.z;
+      hitCount++;
+    }
+
+    if (hitCount > 0) {
+      this.audio.playTeslaZap();
+      return true;
+    }
+    return false;
+  }
+
+  private fireRearFlak(): void {
+    const count = this.stats.rearFlakCount;
+    const dmg = this.stats.rearFlakDamage;
+    const spd = 22;
+    const spreadAngles =
+      count === 4
+        ? [-0.95, -0.35, 0.35, 0.95]
+        : count === 3
+          ? [-0.75, 0, 0.75]
+          : [-0.55, 0.55];
+    for (const ang of spreadAngles) {
+      this.spawnProjectile({
+        x: this.playerX + Math.sin(ang) * 0.6,
+        z: this.playerZ + 0.7,
+        vx: Math.sin(ang) * spd,
+        vz: Math.cos(ang) * spd,
+        damage: dmg,
+        radius: 0.28,
+        fromPlayer: true,
+        homing: false,
+        mesh: this.makeBoltMesh(this.rearFlakBoltMat, 0.82, ang),
+      });
+    }
+  }
+
+  private fireRailgun(): void {
+    const isCrit = this.stats.critChance > 0 && Math.random() < this.stats.critChance;
+    const dmg = this.stats.railgunDamage * (isCrit ? 1.8 : 1.0);
+    const mesh = new THREE.Mesh(this.railgunGeo, this.railgunMat);
+    mesh.rotation.x = Math.PI / 2;
+    this.spawnProjectile({
+      x: this.playerX,
+      z: this.playerZ - 1.5,
+      vx: 0,
+      vz: -46,
+      damage: dmg,
+      radius: 0.52,
+      fromPlayer: true,
+      homing: false,
+      mesh,
+      piercing: true,
+      hitIds: new Set<number>(),
+    });
+    this.spawnSpark(this.playerX, this.playerZ - 1.5, 0x67e8f9, 5);
+    this.audio.playRailgun();
+  }
+
   private makeBoltMesh(mat: THREE.Material, scale = 1, rotY = 0): THREE.Mesh {
     const m = new THREE.Mesh(this.playerBoltGeo, mat);
     m.rotation.x = Math.PI / 2;
@@ -1373,10 +1694,12 @@ export class SpaceForceEngine implements IGameEngine {
     fromPlayer: boolean;
     homing: boolean;
     mesh: THREE.Mesh;
+    piercing?: boolean;
+    hitIds?: Set<number>;
   }): void {
     opts.mesh.position.set(opts.x, 0.08, opts.z);
     this.worldGroup.add(opts.mesh);
-    this.projectiles.push({ ...opts, life: 4.5 });
+    this.projectiles.push({ ...opts, life: opts.piercing ? 1.6 : 4.5 });
   }
 
   private spawnEnemyBullet(x: number, z: number, vx: number, vz: number, heavy = false): void {
@@ -1415,6 +1738,8 @@ export class SpaceForceEngine implements IGameEngine {
       const ev = next.event;
       if (ev.type === 'astronaut') {
         this.spawnAstronaut(ev.astronautX ?? 0);
+      } else if (ev.type === 'hazard' && ev.hazardKind) {
+        this.spawnHazard(ev.hazardKind, ev.hazardX ?? 0, ev.hazardWidth);
       } else if (ev.type === 'boss') {
         this.spawnBoss();
       } else if (ev.enemyKind) {
@@ -1427,6 +1752,183 @@ export class SpaceForceEngine implements IGameEngine {
           ev.hpMult ?? 1,
           next.squadId
         );
+      }
+    }
+  }
+
+  private spawnHazard(kind: HazardKind, x: number, width?: number): void {
+    const diff = getDifficultyDef(this.difficulty);
+    const baseHp: Record<HazardKind, number> = {
+      asteroidWall: 95,
+      laserGate: 110,
+      plasmaVent: 120,
+      cryoShard: 85,
+      voidPortal: 145,
+    };
+    const radiusMap: Record<HazardKind, number> = {
+      asteroidWall: 1.35,
+      laserGate: 1.0,
+      plasmaVent: 1.15,
+      cryoShard: 1.25,
+      voidPortal: 1.35,
+    };
+    const speedMap: Record<HazardKind, number> = {
+      asteroidWall: 3.4,
+      laserGate: 2.8,
+      plasmaVent: 2.1,
+      cryoShard: 3.0,
+      voidPortal: 1.9,
+    };
+    const w = kind === 'laserGate' ? (width ?? 4.8) : radiusMap[kind] * 2;
+    const handle = createHazardModel(kind, w);
+    const clampedX = Math.max(-6.2, Math.min(6.2, x));
+    handle.group.position.set(clampedX, 0, -15.5);
+    this.worldGroup.add(handle.group);
+
+    const maxHp = Math.round(baseHp[kind] * diff.enemyHpMult);
+    this.hazards.push({
+      id: this.nextHazardId++,
+      kind,
+      handle,
+      x: clampedX,
+      z: -15.5,
+      hp: maxHp,
+      maxHp,
+      radius: radiusMap[kind],
+      width: w,
+      age: 0,
+      speed: speedMap[kind],
+      active: false,
+      telegraph: false,
+      cycleTimer: 1.2,
+      hitCooldown: 0,
+      hitFlash: 0,
+    });
+  }
+
+  private updateHazards(dt: number): void {
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      h.age += dt;
+      h.z += h.speed * dt;
+      h.handle.group.position.set(h.x, 0, h.z);
+      if (h.handle.spinPart) {
+        h.handle.spinPart.rotation.y += dt * (h.kind === 'voidPortal' ? 2.8 : 1.3);
+        if (h.kind === 'asteroidWall') h.handle.spinPart.rotation.x += dt * 0.9;
+      }
+      if (h.hitFlash > 0) {
+        h.hitFlash = Math.max(0, h.hitFlash - dt);
+        h.handle.group.scale.setScalar(1 + h.hitFlash * 0.4);
+      } else {
+        h.handle.group.scale.setScalar(1);
+      }
+      if (h.hitCooldown > 0) h.hitCooldown = Math.max(0, h.hitCooldown - dt);
+
+      if (h.kind === 'plasmaVent') {
+        h.cycleTimer -= dt;
+        if (!h.telegraph && !h.active && h.cycleTimer <= 0) {
+          h.telegraph = true;
+          h.cycleTimer = 1.0;
+        } else if (h.telegraph && h.cycleTimer <= 0) {
+          h.telegraph = false;
+          h.active = true;
+          h.cycleTimer = 1.2;
+        } else if (h.active && h.cycleTimer <= 0) {
+          h.active = false;
+          h.cycleTimer = 1.4;
+        }
+        if (h.handle.telegraphMesh) {
+          h.handle.telegraphMesh.visible = h.telegraph;
+          h.handle.telegraphMesh.scale.setScalar(0.9 + Math.sin(h.age * 20) * 0.15);
+        }
+        if (h.handle.beamMesh) {
+          h.handle.beamMesh.visible = h.active;
+        }
+        if (
+          !this.missionEnding &&
+          h.active &&
+          h.hitCooldown <= 0 &&
+          this.playerZ > h.z &&
+          this.playerZ < h.z + 7.2 &&
+          Math.abs(this.playerX - h.x) < 1.35
+        ) {
+          h.hitCooldown = 0.45;
+          this.damagePlayer(18);
+        }
+      } else if (h.kind === 'voidPortal') {
+        const dx = h.x - this.playerX;
+        const dz = h.z - this.playerZ;
+        const dist = Math.hypot(dx, dz);
+        if (!this.missionEnding && dist > 0.8 && dist < 5.5 && this.dashTimer <= 0) {
+          const pull = (1 - dist / 5.5) * 3.4 * dt;
+          this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX + (dx / dist) * pull));
+          this.playerZ = Math.max(ARENA_Z_MIN, Math.min(ARENA_Z_MAX, this.playerZ + (dz / dist) * pull));
+        }
+        h.cycleTimer -= dt;
+        if (h.cycleTimer <= 0 && h.z > -11.5 && h.z < 6.0) {
+          h.cycleTimer = 2.2;
+          const a = Math.atan2(this.playerX - h.x, this.playerZ - h.z);
+          this.spawnEnemyBullet(h.x, h.z, Math.sin(a) * 6.5, Math.cos(a) * 6.5, true);
+        }
+      }
+
+      if (!this.missionEnding && h.hitCooldown <= 0) {
+        if (h.kind === 'laserGate') {
+          if (Math.abs(this.playerZ - h.z) < 0.72 && Math.abs(this.playerX - h.x) < h.width * 0.5 + 0.4) {
+            h.hitCooldown = 0.5;
+            if (this.shieldTimer > 0) {
+              this.damageHazard(h, 999);
+              continue;
+            }
+            this.damagePlayer(24);
+          }
+        } else {
+          const colR = h.radius + (this.shieldTimer > 0 ? 1.45 : 0.6);
+          if (Math.hypot(h.x - this.playerX, h.z - this.playerZ) <= colR) {
+            h.hitCooldown = 0.5;
+            if (this.shieldTimer > 0) {
+              this.damageHazard(h, 999);
+              continue;
+            }
+            this.damagePlayer(24);
+            this.damageHazard(h, 45);
+            if (!this.hazards.includes(h)) continue;
+          }
+        }
+      }
+
+      if (h.z > 13.8) {
+        this.worldGroup.remove(h.handle.group);
+        this.hazards.splice(i, 1);
+      }
+    }
+  }
+
+  private damageHazard(h: HazardEntity, dmg: number): void {
+    h.hp -= dmg;
+    h.hitFlash = 0.1;
+    this.audio.playEnemyHit();
+    if (h.hp <= 0) {
+      const idx = this.hazards.indexOf(h);
+      if (idx !== -1) this.hazards.splice(idx, 1);
+      this.worldGroup.remove(h.handle.group);
+      const starsMap: Record<HazardKind, number> = {
+        asteroidWall: 3,
+        laserGate: 4,
+        plasmaVent: 3,
+        cryoShard: 4,
+        voidPortal: 5,
+      };
+      this.score += Math.round(220 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
+      this.spawnExplosion(h.x, h.z, h.kind === 'cryoShard' ? 0x38bdf8 : h.kind === 'voidPortal' ? 0xc084fc : 0xf97316, 1.35, true);
+      this.audio.playExplosion('medium');
+      this.spawnStarBurst(h.x, h.z, starsMap[h.kind]);
+
+      if (h.kind === 'cryoShard') {
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.3;
+          this.spawnEnemyBullet(h.x, h.z, Math.sin(a) * 6.8, Math.cos(a) * 6.8);
+        }
       }
     }
   }
@@ -1450,6 +1952,12 @@ export class SpaceForceEngine implements IGameEngine {
       sniper: 76,
       shielded: 235,
       carrier: 290,
+      kamikaze: 30,
+      beamCruiser: 175,
+      splitter: 82,
+      bomber: 110,
+      cargo: 155,
+      miniboss: 640,
     };
     const radiusMap: Record<EnemyKind, number> = {
       scout: 0.78,
@@ -1460,6 +1968,12 @@ export class SpaceForceEngine implements IGameEngine {
       sniper: 0.95,
       shielded: 1.65,
       carrier: 1.85,
+      kamikaze: 0.76,
+      beamCruiser: 1.55,
+      splitter: 1.05,
+      bomber: 1.25,
+      cargo: 1.5,
+      miniboss: 2.05,
     };
     const scoreMap: Record<EnemyKind, number> = {
       scout: 120,
@@ -1470,6 +1984,12 @@ export class SpaceForceEngine implements IGameEngine {
       sniper: 420,
       shielded: 920,
       carrier: 1150,
+      kamikaze: 190,
+      beamCruiser: 840,
+      splitter: 380,
+      bomber: 520,
+      cargo: 1200,
+      miniboss: 2200,
     };
     const starsMap: Record<EnemyKind, number> = {
       scout: 2,
@@ -1480,16 +2000,36 @@ export class SpaceForceEngine implements IGameEngine {
       sniper: 6,
       shielded: 14,
       carrier: 16,
+      kamikaze: 3,
+      beamCruiser: 12,
+      splitter: 5,
+      bomber: 8,
+      cargo: 18,
+      miniboss: 14,
     };
 
     const maxHp = Math.round(baseHp[kind] * hpMult * diff.enemyHpMult);
-    const spawnZ = -15.5;
-    model.group.position.set(startX, 0, spawnZ);
+    const isCargo = kind === 'cargo';
+    const cargoDir = startX < 0 ? 1 : -1;
+    const spawnX = isCargo ? (cargoDir > 0 ? -9.5 : 9.5) : startX;
+    const spawnZ = isCargo ? -5.8 : -15.5;
+    model.group.position.set(spawnX, 0, spawnZ);
+    if (isCargo) {
+      model.group.rotation.y = cargoDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
 
     // Floating 3D HP bar for heavy enemies
     let hpBarGroup: THREE.Group | undefined;
     let hpBarFill: THREE.Mesh | undefined;
-    if (kind === 'frigate' || kind === 'turret' || kind === 'shielded' || kind === 'carrier') {
+    if (
+      kind === 'frigate' ||
+      kind === 'turret' ||
+      kind === 'shielded' ||
+      kind === 'carrier' ||
+      kind === 'beamCruiser' ||
+      kind === 'cargo' ||
+      kind === 'miniboss'
+    ) {
       hpBarGroup = new THREE.Group();
       const bg = new THREE.Mesh(
         new THREE.PlaneGeometry(1.8, 0.16),
@@ -1497,7 +2037,10 @@ export class SpaceForceEngine implements IGameEngine {
       );
       hpBarFill = new THREE.Mesh(
         new THREE.PlaneGeometry(1.74, 0.11),
-        new THREE.MeshBasicMaterial({ color: kind === 'shielded' ? 0x38bdf8 : 0xf97316, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({
+          color: kind === 'shielded' ? 0x38bdf8 : kind === 'cargo' ? 0xfacc15 : kind === 'beamCruiser' ? 0xe879f9 : 0xf97316,
+          side: THREE.DoubleSide,
+        })
       );
       hpBarFill.position.z = 0.01;
       hpBarGroup.add(bg, hpBarFill);
@@ -1515,9 +2058,11 @@ export class SpaceForceEngine implements IGameEngine {
       mesh: model.group,
       turretHead: model.turretHead,
       spinPart: model.spinPart,
+      beamMesh: model.beamMesh,
+      telegraphMesh: model.telegraphMesh,
       hpBarGroup,
       hpBarFill,
-      x: startX,
+      x: spawnX,
       z: spawnZ,
       startX,
       hp: maxHp,
@@ -1526,13 +2071,27 @@ export class SpaceForceEngine implements IGameEngine {
       pattern,
       speed,
       age: 0,
-      fireCooldown: kind === 'scout' ? 1.3 + Math.random() * 0.7 : 0.9 + Math.random() * 0.5,
+      fireCooldown: kind === 'scout' ? 1.3 + Math.random() * 0.7 : kind === 'bomber' ? 1.6 : kind === 'miniboss' ? 1.1 : 0.9 + Math.random() * 0.5,
       scoreValue: scoreMap[kind],
       starCount: starsMap[kind],
       squadId,
       hitFlash: 0,
-      hoverTargetZ: kind === 'sniper' ? -7.2 - Math.random() * 1.4 : -5.2 - Math.random() * 2.2,
+      hoverTargetZ: kind === 'miniboss' ? -6.2 : kind === 'sniper' || kind === 'beamCruiser' ? -7.0 - Math.random() * 1.2 : -5.2 - Math.random() * 2.2,
+      divePhase: kind === 'kamikaze' ? 'approach' : undefined,
+      diveTimer: 0,
+      beamState: kind === 'beamCruiser' ? 'idle' : undefined,
+      beamCycleTimer: kind === 'beamCruiser' ? 2.1 : undefined,
+      beamHitCooldown: 0,
+      cargoDir: isCargo ? cargoDir : undefined,
     });
+
+    if (kind === 'cargo') {
+      this.audio.announce('convoy');
+      this.emitWorldCallout('GOLDEN CONVOY!', 0, -5.8, 'gold');
+    } else if (kind === 'miniboss') {
+      this.audio.announce('miniBoss');
+      this.emitWorldCallout('SECTOR ACE INBOUND!', 0, -6.5, 'red');
+    }
   }
 
   private spawnAstronaut(x: number): void {
@@ -1650,12 +2209,38 @@ export class SpaceForceEngine implements IGameEngine {
         // Check enemies
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const e = this.enemies[j];
+          if (p.piercing && p.hitIds?.has(e.id)) continue;
           const hitDist = p.radius + e.radius;
           if (Math.hypot(p.x - e.x, p.z - e.z) <= hitDist) {
             this.damageEnemy(e, p.damage);
-            this.spawnSpark(p.x, p.z, 0x7dd3fc, 2);
-            remove = true;
-            break;
+            this.spawnSpark(p.x, p.z, p.piercing ? 0x67e8f9 : 0x7dd3fc, p.piercing ? 5 : 2);
+            if (p.piercing) {
+              p.hitIds?.add(e.id);
+            } else {
+              remove = true;
+              break;
+            }
+          }
+        }
+        // Check hazards
+        if (!remove) {
+          for (let j = this.hazards.length - 1; j >= 0; j--) {
+            const h = this.hazards[j];
+            if (p.piercing && p.hitIds?.has(h.id)) continue;
+            const hitHazard =
+              h.kind === 'laserGate'
+                ? Math.abs(p.z - h.z) <= p.radius + 0.9 && Math.abs(p.x - h.x) <= h.width * 0.5 + 0.75
+                : Math.hypot(p.x - h.x, p.z - h.z) <= p.radius + h.radius;
+            if (hitHazard) {
+              this.damageHazard(h, p.damage);
+              this.spawnSpark(p.x, p.z, 0xfacc15, 3);
+              if (p.piercing) {
+                p.hitIds?.add(h.id);
+              } else {
+                remove = true;
+                break;
+              }
+            }
           }
         }
         // Check boss
@@ -1667,14 +2252,22 @@ export class SpaceForceEngine implements IGameEngine {
             if (Math.hypot(p.x - wx, p.z - wz) <= p.radius + 1.15) {
               this.damageBossSubPart(this.boss, sp, p.damage);
               this.spawnSpark(p.x, p.z, 0xfbbf24, 2);
-              remove = true;
-              break;
+              if (p.piercing) {
+                p.hitIds?.add(-100);
+              } else {
+                remove = true;
+                break;
+              }
             }
           }
-          if (!remove && Math.hypot(p.x - this.boss.x, p.z - this.boss.z) <= p.radius + 2.35) {
+          if (!remove && !(p.piercing && p.hitIds?.has(-1)) && Math.hypot(p.x - this.boss.x, p.z - this.boss.z) <= p.radius + 2.35) {
             this.damageBossCore(this.boss, p.damage);
             this.spawnSpark(p.x, p.z, 0xf97316, 2);
-            remove = true;
+            if (p.piercing) {
+              p.hitIds?.add(-1);
+            } else {
+              remove = true;
+            }
           }
         }
       } else if (!remove && !p.fromPlayer && !this.missionEnding) {
@@ -1769,9 +2362,55 @@ export class SpaceForceEngine implements IGameEngine {
       const e = this.enemies[i];
       e.age += dt;
 
+      if (e.kind === 'cargo') {
+        const dir = e.cargoDir ?? 1;
+        e.x += dir * e.speed * dt;
+        e.z = -5.8 + Math.sin(e.age * 2.2) * 0.65;
+        e.mesh.position.set(e.x, 0, e.z);
+        if (e.hitFlash > 0) {
+          e.hitFlash = Math.max(0, e.hitFlash - dt);
+          e.mesh.scale.setScalar(1 + e.hitFlash * 0.5);
+        } else {
+          e.mesh.scale.setScalar(1);
+        }
+        if ((dir > 0 && e.x > 10.6) || (dir < 0 && e.x < -10.6)) {
+          this.worldGroup.remove(e.mesh);
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
       // Movement choreography
       const prevX = e.x;
-      if (e.pattern === 'straight') {
+      if (e.kind === 'kamikaze') {
+        if (e.divePhase === 'approach') {
+          e.z += e.speed * dt;
+          if (e.z >= -8.8) {
+            e.divePhase = 'telegraph';
+            e.diveTimer = 0.65;
+            e.diveTargetX = this.playerX;
+            e.diveTargetZ = this.playerZ;
+            if (e.telegraphMesh) e.telegraphMesh.visible = true;
+          }
+        } else if (e.divePhase === 'telegraph') {
+          e.diveTimer = (e.diveTimer ?? 0) - dt;
+          e.z += dt * 1.1;
+          const aim = Math.atan2((e.diveTargetX ?? this.playerX) - e.x, (e.diveTargetZ ?? this.playerZ) - e.z);
+          e.mesh.rotation.y = aim;
+          if ((e.diveTimer ?? 0) <= 0) {
+            e.divePhase = 'diving';
+            if (e.telegraphMesh) e.telegraphMesh.visible = false;
+            const dx = (e.diveTargetX ?? this.playerX) - e.x;
+            const dz = (e.diveTargetZ ?? this.playerZ) - e.z;
+            const d = Math.hypot(dx, dz) || 1;
+            e.diveVx = (dx / d) * 15.5;
+            e.diveVz = Math.max(8.5, (dz / d) * 15.5);
+          }
+        } else {
+          e.x += (e.diveVx ?? 0) * dt;
+          e.z += (e.diveVz ?? 14) * dt;
+        }
+      } else if (e.pattern === 'straight') {
         e.z += e.speed * dt;
       } else if (e.pattern === 'sine') {
         e.z += e.speed * dt;
@@ -1785,10 +2424,14 @@ export class SpaceForceEngine implements IGameEngine {
       } else if (e.pattern === 'hover') {
         if (e.z < e.hoverTargetZ) {
           e.z += e.speed * 1.4 * dt;
-        } else if (e.age > 11.5) {
+        } else if (e.kind !== 'miniboss' && e.age > 11.5) {
           e.z += e.speed * 1.15 * dt;
+        } else if (e.kind === 'beamCruiser' && e.beamState === 'firing') {
+          // Hold lane during vertical beam corridor
         } else {
-          e.x = e.startX + Math.sin(e.age * 1.1) * 2.4;
+          const span = e.kind === 'miniboss' ? 4.4 : 2.4;
+          const freq = e.kind === 'miniboss' ? 1.35 : 1.1;
+          e.x = e.startX + Math.sin(e.age * freq) * span;
         }
       } else if (e.pattern === 'lunge') {
         e.z += e.speed * dt;
@@ -1796,11 +2439,53 @@ export class SpaceForceEngine implements IGameEngine {
         e.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 3.1);
       }
 
+      if (e.kind === 'bomber') {
+        const cloak = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(e.age * 2.5));
+        e.mesh.traverse((obj) => {
+          const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+          if (m && 'opacity' in m && m.transparent) {
+            m.opacity = cloak;
+          }
+        });
+      }
+
+      if (e.kind === 'beamCruiser' && e.z >= e.hoverTargetZ - 0.8 && e.z < 5.0) {
+        if ((e.beamHitCooldown ?? 0) > 0) e.beamHitCooldown = (e.beamHitCooldown ?? 0) - dt;
+        e.beamCycleTimer = (e.beamCycleTimer ?? 2.0) - dt;
+        if (e.beamState === 'idle' && (e.beamCycleTimer ?? 0) <= 0) {
+          e.beamState = 'telegraph';
+          e.beamCycleTimer = 0.95;
+          if (e.telegraphMesh) e.telegraphMesh.visible = true;
+          if (e.beamMesh) e.beamMesh.visible = false;
+        } else if (e.beamState === 'telegraph' && (e.beamCycleTimer ?? 0) <= 0) {
+          e.beamState = 'firing';
+          e.beamCycleTimer = 1.1;
+          if (e.telegraphMesh) e.telegraphMesh.visible = false;
+          if (e.beamMesh) e.beamMesh.visible = true;
+          this.audio.playLaserActivate();
+        } else if (e.beamState === 'firing') {
+          if (
+            !this.missionEnding &&
+            (e.beamHitCooldown ?? 0) <= 0 &&
+            this.playerZ > e.z &&
+            Math.abs(this.playerX - e.x) < 0.95
+          ) {
+            e.beamHitCooldown = 0.4;
+            this.damagePlayer(20);
+          }
+          if ((e.beamCycleTimer ?? 0) <= 0) {
+            e.beamState = 'idle';
+            e.beamCycleTimer = 2.2;
+            if (e.beamMesh) e.beamMesh.visible = false;
+          }
+        }
+      }
+
       e.x = Math.max(-9.2, Math.min(9.2, e.x));
       e.mesh.position.set(e.x, 0, e.z);
 
       // Bank flying enemies
-      if (e.kind !== 'turret' && e.kind !== 'mine') {
+      if (e.kind !== 'turret' && e.kind !== 'mine' && e.kind !== 'kamikaze') {
         const vx = (e.x - prevX) / dt;
         e.mesh.rotation.z = Math.max(-0.5, Math.min(0.5, -vx * 0.05));
       }
@@ -1822,7 +2507,7 @@ export class SpaceForceEngine implements IGameEngine {
       }
 
       // Enemy firing
-      if (e.z > -12.5 && e.z < 7.0) {
+      if (e.kind !== 'kamikaze' && e.kind !== 'beamCruiser' && e.z > -12.5 && e.z < 7.0) {
         e.fireCooldown -= dt * diff.enemyFireMult;
         if (e.fireCooldown <= 0) {
           this.fireEnemyWeapon(e);
@@ -1837,7 +2522,7 @@ export class SpaceForceEngine implements IGameEngine {
             this.damageEnemy(e, 999);
             continue;
           } else {
-            this.damagePlayer(28);
+            this.damagePlayer(e.kind === 'kamikaze' ? 32 : 28);
             this.damageEnemy(e, 60);
             if (!this.enemies.includes(e)) continue;
           }
@@ -1893,6 +2578,35 @@ export class SpaceForceEngine implements IGameEngine {
         this.spawnEnemyBullet(e.x + side, e.z + 1.1, side * 1.4, 8.8, false);
         this.spawnEnemyBullet(e.x + side, e.z + 1.1, 0, 9.8, true);
       }
+    } else if (e.kind === 'splitter') {
+      e.fireCooldown = 1.85;
+      const baseAngle = Math.atan2(dx, dz);
+      for (const delta of [-0.22, 0.22]) {
+        this.spawnEnemyBullet(e.x, e.z + 0.7, Math.sin(baseAngle + delta) * 8.4, Math.cos(baseAngle + delta) * 8.4);
+      }
+    } else if (e.kind === 'bomber') {
+      e.fireCooldown = 2.85;
+      if (this.enemies.length < 18) {
+        this.spawnEnemy('mine', Math.max(-7.5, Math.min(7.5, e.x)), 'lunge', 4.4, 0.75, null);
+        const dropped = this.enemies[this.enemies.length - 1];
+        if (dropped) {
+          dropped.z = e.z + 0.6;
+          dropped.mesh.position.z = dropped.z;
+        }
+      }
+    } else if (e.kind === 'miniboss') {
+      e.fireCooldown = 1.35;
+      const baseAngle = Math.atan2(dx, dz);
+      if (Math.floor(e.age / 1.35) % 2 === 0) {
+        for (const delta of [-0.36, -0.18, 0, 0.18, 0.36]) {
+          this.spawnEnemyBullet(e.x, e.z + 1.3, Math.sin(baseAngle + delta) * 9.8, Math.cos(baseAngle + delta) * 9.8, delta === 0);
+        }
+      } else {
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + e.age;
+          this.spawnEnemyBullet(e.x, e.z + 0.8, Math.sin(a) * 8.0, Math.cos(a) * 8.0, k % 2 === 0);
+        }
+      }
     } else if (e.kind === 'mine') {
       e.fireCooldown = 2.0;
       const count = 6;
@@ -1942,10 +2656,17 @@ export class SpaceForceEngine implements IGameEngine {
       const comboMult = this.getComboMult();
       this.score += Math.round(e.scoreValue * diff.scoreMult * comboMult);
 
-      const big = e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier';
-      this.spawnExplosion(e.x, e.z, big ? 0xf97316 : 0xfbbf24, big ? 1.55 : 1.0, true);
-      this.audio.playExplosion(big ? 'medium' : 'small');
-      if (big) this.screenShake = Math.max(this.screenShake, 0.32);
+      const big =
+        e.kind === 'frigate' ||
+        e.kind === 'turret' ||
+        e.kind === 'shielded' ||
+        e.kind === 'carrier' ||
+        e.kind === 'beamCruiser' ||
+        e.kind === 'cargo' ||
+        e.kind === 'miniboss';
+      this.spawnExplosion(e.x, e.z, e.kind === 'cargo' ? 0xfacc15 : big ? 0xf97316 : 0xfbbf24, e.kind === 'miniboss' ? 2.1 : big ? 1.55 : 1.0, true);
+      this.audio.playExplosion(e.kind === 'miniboss' ? 'boss' : big ? 'medium' : 'small');
+      if (big) this.screenShake = Math.max(this.screenShake, e.kind === 'miniboss' ? 0.55 : 0.32);
 
       // Burst into spinning 3D golden stars!
       this.spawnStarBurst(e.x, e.z, e.starCount);
@@ -1959,10 +2680,26 @@ export class SpaceForceEngine implements IGameEngine {
             spawned.mesh.position.z = e.z;
           }
         }
+      } else if (e.kind === 'splitter') {
+        for (const offset of [-1.2, 0, 1.2]) {
+          this.spawnEnemy('scout', Math.max(-7.8, Math.min(7.8, e.x + offset)), 'straight', 7.4, 0.45, null);
+          const spawned = this.enemies[this.enemies.length - 1];
+          if (spawned) {
+            spawned.z = e.z;
+            spawned.mesh.position.z = e.z;
+          }
+        }
       }
 
-      // Check full squadron wipe bonus
-      if (e.squadId !== null) {
+      if (e.kind === 'cargo') {
+        this.emitWorldCallout('CONVOY LOOT! +18★', e.x, e.z, 'gold');
+        this.spawnRandomPickup(e.x, e.z);
+      } else if (e.kind === 'miniboss') {
+        this.emitWorldCallout('SECTOR ACE DOWN!', e.x, e.z, 'gold');
+        if (!this.maybeDropCard(e.x, e.z, 0.5)) {
+          this.spawnRandomPickup(e.x, e.z);
+        }
+      } else if (e.squadId !== null) {
         const rem = (this.squadRemaining.get(e.squadId) ?? 1) - 1;
         this.squadRemaining.set(e.squadId, rem);
         if (rem === 0) {
@@ -1973,11 +2710,11 @@ export class SpaceForceEngine implements IGameEngine {
             this.spawnRandomPickup(e.x, e.z);
           }
         }
-      } else if (e.kind === 'shielded' || e.kind === 'carrier') {
+      } else if (e.kind === 'shielded' || e.kind === 'carrier' || e.kind === 'beamCruiser') {
         if (!this.maybeDropCard(e.x, e.z, 0.2)) {
           this.spawnRandomPickup(e.x, e.z);
         }
-      } else if (e.kind === 'frigate') {
+      } else if (e.kind === 'frigate' || e.kind === 'bomber') {
         if (!this.maybeDropCard(e.x, e.z, 0.1)) {
           this.spawnRandomPickup(e.x, e.z);
         }
@@ -2874,6 +3611,7 @@ export class SpaceForceEngine implements IGameEngine {
       : this.boss
         ? 1
         : Math.min(0.99, this.missionTime / Math.max(1, this.bossSpawnTime));
+    const miniBoss = this.enemies.find((e) => e.kind === 'miniboss') ?? null;
 
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.hp),
@@ -2906,6 +3644,15 @@ export class SpaceForceEngine implements IGameEngine {
       comboTimerRatio: this.comboCount > 0 ? Math.max(0, Math.min(1, this.comboTimer / COMBO_WINDOW_SEC)) : 0,
       grazeCount: this.grazeCount,
       grazeMeterRatio: Math.max(0, Math.min(1, this.grazeMeter / GRAZE_OVERDRIVE_THRESHOLD)),
+      hasAfterburner: this.stats.afterburnerLevel > 0,
+      dashCooldownRatio:
+        this.stats.afterburnerLevel > 0
+          ? Math.max(0, Math.min(1, this.dashCooldownTimer / Math.max(0.1, this.stats.dashCooldown)))
+          : 0,
+      dashActive: this.dashTimer > 0,
+      miniBossName: miniBoss ? `${stageDef.code} SECTOR ACE` : null,
+      miniBossHp: miniBoss ? Math.ceil(miniBoss.hp) : 0,
+      miniBossMaxHp: miniBoss ? miniBoss.maxHp : 1,
     });
   }
 

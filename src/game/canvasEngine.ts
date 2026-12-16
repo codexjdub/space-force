@@ -9,6 +9,7 @@ import {
   getStageDef,
   type ControlMode,
   type DifficultyId,
+  type HazardKind,
   type MissionResult,
   type PilotCardId,
   type SaveData,
@@ -43,6 +44,8 @@ import type {
   CanvasBossSubPartView,
   CanvasBossView,
   CanvasEnemyView,
+  CanvasHazardView,
+  CanvasLightningArcView,
   CanvasParticleView,
   CanvasPickupView,
   CanvasProjectileView,
@@ -64,6 +67,8 @@ interface Projectile2D extends CanvasProjectileView {
   homing: boolean;
   life: number;
   grazed?: boolean;
+  piercing?: boolean;
+  hitIds?: Set<number>;
 }
 
 interface Enemy2D extends CanvasEnemyView {
@@ -75,6 +80,24 @@ interface Enemy2D extends CanvasEnemyView {
   starCount: number;
   squadId: number | null;
   hoverTargetZ: number;
+  divePhase?: 'approach' | 'telegraph' | 'diving';
+  diveTimer?: number;
+  diveVx?: number;
+  diveVz?: number;
+  beamCycleTimer?: number;
+  beamHitCooldown?: number;
+  cargoDir?: number;
+}
+
+interface Hazard2D extends CanvasHazardView {
+  speed: number;
+  cycleTimer: number;
+  hitCooldown: number;
+}
+
+interface LightningArc2D extends CanvasLightningArcView {
+  life: number;
+  maxLife: number;
 }
 
 interface BossSubPart2D extends CanvasBossSubPartView {
@@ -169,7 +192,14 @@ export class CanvasArcadeEngine implements IGameEngine {
   private mainFireTimer = 0;
   private wingFireTimer = 0;
   private missileTimer = 0;
+  private teslaTimer = 0;
+  private rearFlakTimer = 0;
+  private railgunTimer = 0;
   private overdriveTimer = 0;
+  private dashTimer = 0;
+  private dashCooldownTimer = 0;
+  private dashDirX = 0;
+  private dashDirZ = -1;
   private muzzleFlash = 0;
   private playerTrail: Array<{ x: number; z: number }> = [];
 
@@ -193,6 +223,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private astronautsTotal = 0;
   private astronautsRescued = 0;
   private nextEnemyId = 1;
+  private nextHazardId = 100000;
   private nextSquadId = 1;
   private squadRemaining = new Map<number, number>();
   private pendingSpawns: PendingSpawn[] = [];
@@ -218,6 +249,8 @@ export class CanvasArcadeEngine implements IGameEngine {
   // Active entities
   private projectiles: Projectile2D[] = [];
   private enemies: Enemy2D[] = [];
+  private hazards: Hazard2D[] = [];
+  private lightningArcs: LightningArc2D[] = [];
   private boss: Boss2D | null = null;
   private stars: Star2D[] = [];
   private astronauts: Astronaut2D[] = [];
@@ -317,7 +350,14 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.mainFireTimer = 0.2;
     this.wingFireTimer = 0.35;
     this.missileTimer = 1.0;
+    this.teslaTimer = 0.65;
+    this.rearFlakTimer = 0.45;
+    this.railgunTimer = 1.1;
     this.overdriveTimer = 0;
+    this.dashTimer = 0;
+    this.dashCooldownTimer = 0;
+    this.dashDirX = 0;
+    this.dashDirZ = -1;
 
     this.shieldCharges = this.stats.shieldCharges;
     this.laserCharges = this.stats.laserCharges;
@@ -481,6 +521,9 @@ export class CanvasArcadeEngine implements IGameEngine {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       this.damageEnemy(this.enemies[i], bombDmg);
     }
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      this.damageHazard(this.hazards[i], bombDmg);
+    }
 
     if (this.boss && !this.boss.dying) {
       for (const sp of this.boss.subParts) {
@@ -494,9 +537,75 @@ export class CanvasArcadeEngine implements IGameEngine {
     return true;
   }
 
+  public activateDash(): boolean {
+    if (
+      this.mode !== 'playing' ||
+      this.missionEnding ||
+      this.stats.afterburnerLevel <= 0 ||
+      this.dashCooldownTimer > 0 ||
+      this.dashTimer > 0
+    ) {
+      return false;
+    }
+
+    let dx = 0;
+    let dz = 0;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) dx -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) dx += 1;
+    if (this.keys.has('w') || this.keys.has('arrowup')) dz -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) dz += 1;
+    if (dx === 0 && dz === 0 && this.gamepadState) {
+      if (Math.hypot(this.gamepadState.moveX, this.gamepadState.moveZ) > 0.12) {
+        dx = this.gamepadState.moveX;
+        dz = this.gamepadState.moveZ;
+      }
+    }
+    if (dx === 0 && dz === 0 && Math.hypot(this.playerVx, this.playerVz) > 1.2) {
+      dx = this.playerVx;
+      dz = this.playerVz;
+    }
+    const len = Math.hypot(dx, dz);
+    if (len > 0.01) {
+      this.dashDirX = dx / len;
+      this.dashDirZ = dz / len;
+    } else {
+      this.dashDirX = 0;
+      this.dashDirZ = -1;
+    }
+
+    this.dashTimer = 0.28;
+    this.dashCooldownTimer = this.stats.dashCooldown;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.36);
+    this.screenShake = Math.max(this.screenShake, 0.22);
+    this.audio.playDash();
+    this.gamepad.rumble(110, 0.45, 0.35);
+    this.spawnRing(this.playerX, this.playerZ, '#38bdf8', 2.8);
+
+    // Plasma shockwave damages nearby enemies and hazards!
+    const blastDmg = 35 + this.stats.afterburnerLevel * 15;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (Math.hypot(e.x - this.playerX, e.z - this.playerZ) <= 3.8 + e.radius) {
+        this.damageEnemy(e, blastDmg);
+      }
+    }
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      if (Math.hypot(h.x - this.playerX, h.z - this.playerZ) <= 3.8 + h.radius) {
+        this.damageHazard(h, blastDmg);
+      }
+    }
+
+    this.emitWorldCallout('AFTERBURNER!', this.playerX, this.playerZ - 1.2, 'cyan');
+    this.emitHud();
+    return true;
+  }
+
   private clearCombatEntities(): void {
     this.projectiles = [];
     this.enemies = [];
+    this.hazards = [];
+    this.lightningArcs = [];
     this.boss = null;
     this.stars = [];
     this.astronauts = [];
@@ -537,6 +646,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       if (k === '1' || k === 'q') this.activateShield();
       else if (k === '2' || k === 'e') this.activateLaser();
       else if (k === '3' || k === 'r') this.activateMegaBomb();
+      else if (k === 'shift' || k === ' ') this.activateDash();
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
         e.preventDefault();
       }
@@ -630,6 +740,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       if (gp.shieldPressed) this.activateShield();
       if (gp.laserPressed) this.activateLaser();
       if (gp.bombPressed) this.activateMegaBomb();
+      if (gp.dashPressed) this.activateDash();
       if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
     } else {
       if (gp.pausePressed) this.callbacks.onGamepadMenuAction?.('pause');
@@ -657,11 +768,19 @@ export class CanvasArcadeEngine implements IGameEngine {
       }
     }
 
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      arc.alpha = Math.max(0, arc.life / arc.maxLife);
+      if (arc.life <= 0) this.lightningArcs.splice(i, 1);
+    }
+
     this.updatePlayer(dt);
     this.updateDrones(dt);
     this.processSpawnQueue();
     this.updateWeapons(dt);
     this.updateProjectiles(dt);
+    this.updateHazards(dt);
     this.updateEnemies(dt);
     this.updateBoss(dt);
     this.updateStars(dt);
@@ -707,31 +826,42 @@ export class CanvasArcadeEngine implements IGameEngine {
     if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
     if (this.laserTimer > 0) this.laserTimer = Math.max(0, this.laserTimer - dt);
-
-    let kx = 0;
-    let kz = 0;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1;
-    if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
-
-    const gx = this.gamepadState?.moveX ?? 0;
-    const gz = this.gamepadState?.moveZ ?? 0;
+    if (this.dashCooldownTimer > 0) this.dashCooldownTimer = Math.max(0, this.dashCooldownTimer - dt);
 
     const prevX = this.playerX;
     const prevZ = this.playerZ;
 
-    if (kx !== 0 || kz !== 0) {
-      const len = Math.hypot(kx, kz);
-      this.playerX += (kx / len) * this.stats.speed * dt;
-      this.playerZ += (kz / len) * this.stats.speed * dt;
-    } else if (gx !== 0 || gz !== 0) {
-      this.playerX += gx * this.stats.speed * dt;
-      this.playerZ += gz * this.stats.speed * dt;
-    } else if (this.usePointerControl && this.pointerActive) {
-      const followRate = Math.min(1, dt * 15);
-      this.playerX += (this.pointerWorldX - this.playerX) * followRate;
-      this.playerZ += (this.pointerWorldZ - this.playerZ) * followRate;
+    if (this.dashTimer > 0) {
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      const dashSpd = this.stats.speed * 2.6;
+      this.playerX += this.dashDirX * dashSpd * dt;
+      this.playerZ += this.dashDirZ * dashSpd * dt;
+      if (Math.random() < 0.7) {
+        this.spawnSparks(this.playerX, this.playerZ + 0.5, '#67e8f9', 2);
+      }
+    } else {
+      let kx = 0;
+      let kz = 0;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) kx -= 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) kx += 1;
+      if (this.keys.has('w') || this.keys.has('arrowup')) kz -= 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) kz += 1;
+
+      const gx = this.gamepadState?.moveX ?? 0;
+      const gz = this.gamepadState?.moveZ ?? 0;
+
+      if (kx !== 0 || kz !== 0) {
+        const len = Math.hypot(kx, kz);
+        this.playerX += (kx / len) * this.stats.speed * dt;
+        this.playerZ += (kz / len) * this.stats.speed * dt;
+      } else if (gx !== 0 || gz !== 0) {
+        this.playerX += gx * this.stats.speed * dt;
+        this.playerZ += gz * this.stats.speed * dt;
+      } else if (this.usePointerControl && this.pointerActive) {
+        const followRate = Math.min(1, dt * 15);
+        this.playerX += (this.pointerWorldX - this.playerX) * followRate;
+        this.playerZ += (this.pointerWorldZ - this.playerZ) * followRate;
+      }
     }
 
     this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX));
@@ -802,6 +932,15 @@ export class CanvasArcadeEngine implements IGameEngine {
       }
     }
 
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      const hw = h.kind === 'laserGate' ? h.width * 0.5 : h.radius;
+      if (h.z < this.playerZ - 0.2 && Math.abs(h.x - this.playerX) < beamHalfWidth + hw) {
+        this.damageHazard(h, dps * dt);
+        if (emitSparks) this.spawnSparks(this.playerX, h.z + 0.3, '#7dd3fc', 2);
+      }
+    }
+
     if (this.boss && !this.boss.dying) {
       for (const sp of this.boss.subParts) {
         if (!sp.alive) continue;
@@ -840,6 +979,33 @@ export class CanvasArcadeEngine implements IGameEngine {
       if (this.missileTimer <= 0) {
         this.missileTimer = this.stats.missileInterval;
         this.fireMissiles();
+      }
+    }
+
+    if (this.stats.teslaLevel > 0) {
+      this.teslaTimer -= dt * rateBoost;
+      if (this.teslaTimer <= 0) {
+        if (this.fireTeslaCoil()) {
+          this.teslaTimer = this.stats.teslaInterval;
+        } else {
+          this.teslaTimer = 0.25;
+        }
+      }
+    }
+
+    if (this.stats.rearFlakLevel > 0) {
+      this.rearFlakTimer -= dt * rateBoost;
+      if (this.rearFlakTimer <= 0) {
+        this.rearFlakTimer = this.stats.rearFlakInterval;
+        this.fireRearFlak();
+      }
+    }
+
+    if (this.stats.railgunLevel > 0) {
+      this.railgunTimer -= dt * rateBoost;
+      if (this.railgunTimer <= 0) {
+        this.railgunTimer = this.stats.railgunInterval;
+        this.fireRailgun();
       }
     }
   }
@@ -915,6 +1081,116 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.audio.playMissile();
   }
 
+  private fireTeslaCoil(): boolean {
+    const maxRange = 7.8;
+    const maxJumps = this.stats.teslaJumps;
+    const dmg = this.stats.teslaDamage;
+    const visited = new Set<number>();
+
+    type ZapTarget = { id: number; x: number; z: number; apply: () => void };
+    const candidates: ZapTarget[] = [];
+    for (const e of this.enemies) {
+      if (e.z < -13.2 || e.z > 10.5) continue;
+      candidates.push({ id: e.id, x: e.x, z: e.z, apply: () => this.damageEnemy(e, dmg) });
+    }
+    for (const h of this.hazards) {
+      if (h.z < -13.2 || h.z > 10.5) continue;
+      candidates.push({ id: h.id, x: h.x, z: h.z, apply: () => this.damageHazard(h, dmg) });
+    }
+    if (this.boss && !this.boss.dying) {
+      const b = this.boss;
+      candidates.push({ id: -1, x: b.x, z: b.z, apply: () => this.damageBossCore(b, dmg) });
+    }
+
+    let curX = this.playerX;
+    let curZ = this.playerZ - 0.5;
+    let hitCount = 0;
+
+    for (let jump = 0; jump < maxJumps; jump++) {
+      let best: ZapTarget | null = null;
+      let bestDist = maxRange;
+      for (const c of candidates) {
+        if (visited.has(c.id)) continue;
+        const d = Math.hypot(c.x - curX, c.z - curZ);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      if (!best) break;
+      visited.add(best.id);
+      this.lightningArcs.push({
+        x1: curX,
+        z1: curZ,
+        x2: best.x,
+        z2: best.z,
+        alpha: 1,
+        life: 0.22,
+        maxLife: 0.22,
+      });
+      this.spawnSparks(best.x, best.z, '#67e8f9', 4);
+      best.apply();
+      curX = best.x;
+      curZ = best.z;
+      hitCount++;
+    }
+
+    if (hitCount > 0) {
+      this.audio.playTeslaZap();
+      return true;
+    }
+    return false;
+  }
+
+  private fireRearFlak(): void {
+    const count = this.stats.rearFlakCount;
+    const dmg = this.stats.rearFlakDamage;
+    const spd = 22;
+    const spreadAngles =
+      count === 4
+        ? [-0.95, -0.35, 0.35, 0.95]
+        : count === 3
+          ? [-0.75, 0, 0.75]
+          : [-0.55, 0.55];
+    for (const ang of spreadAngles) {
+      this.projectiles.push({
+        x: this.playerX + Math.sin(ang) * 0.6,
+        z: this.playerZ + 0.7,
+        vx: Math.sin(ang) * spd,
+        vz: Math.cos(ang) * spd,
+        damage: dmg,
+        radius: 0.28,
+        fromPlayer: true,
+        homing: false,
+        kind: 'rearFlak',
+        age: 0,
+        life: 1.5,
+      });
+    }
+  }
+
+  private fireRailgun(): void {
+    const isCrit = this.stats.critChance > 0 && Math.random() < this.stats.critChance;
+    const dmg = this.stats.railgunDamage * (isCrit ? 1.8 : 1.0);
+    this.projectiles.push({
+      x: this.playerX,
+      z: this.playerZ - 1.4,
+      vx: 0,
+      vz: -46,
+      damage: dmg,
+      radius: 0.52,
+      fromPlayer: true,
+      homing: false,
+      kind: 'railgun',
+      age: 0,
+      life: 1.6,
+      piercing: true,
+      hitIds: new Set<number>(),
+    });
+    this.spawnSparks(this.playerX, this.playerZ - 1.4, '#67e8f9', 5);
+    this.audio.playRailgun();
+  }
+
   private spawnEnemyBullet(x: number, z: number, vx: number, vz: number, heavy = false): void {
     const diff = getDifficultyDef(this.difficulty);
     this.projectiles.push({
@@ -957,6 +1233,8 @@ export class CanvasArcadeEngine implements IGameEngine {
           beaming: false,
           rescued: false,
         });
+      } else if (ev.type === 'hazard' && ev.hazardKind) {
+        this.spawnHazard(ev.hazardKind, ev.hazardX ?? 0, ev.hazardWidth);
       } else if (ev.type === 'boss') {
         this.spawnBoss();
       } else if (ev.enemyKind) {
@@ -968,6 +1246,159 @@ export class CanvasArcadeEngine implements IGameEngine {
           ev.hpMult ?? 1,
           next.squadId
         );
+      }
+    }
+  }
+
+  private spawnHazard(kind: HazardKind, x: number, width?: number): void {
+    const diff = getDifficultyDef(this.difficulty);
+    const baseHp: Record<HazardKind, number> = {
+      asteroidWall: 95,
+      laserGate: 110,
+      plasmaVent: 120,
+      cryoShard: 85,
+      voidPortal: 145,
+    };
+    const radiusMap: Record<HazardKind, number> = {
+      asteroidWall: 1.35,
+      laserGate: 1.0,
+      plasmaVent: 1.15,
+      cryoShard: 1.25,
+      voidPortal: 1.35,
+    };
+    const speedMap: Record<HazardKind, number> = {
+      asteroidWall: 3.4,
+      laserGate: 2.8,
+      plasmaVent: 2.1,
+      cryoShard: 3.0,
+      voidPortal: 1.9,
+    };
+    const maxHp = Math.round(baseHp[kind] * diff.enemyHpMult);
+    this.hazards.push({
+      id: this.nextHazardId++,
+      kind,
+      x: Math.max(-6.2, Math.min(6.2, x)),
+      z: -14.8,
+      hp: maxHp,
+      maxHp,
+      radius: radiusMap[kind],
+      width: kind === 'laserGate' ? (width ?? 4.8) : radiusMap[kind] * 2,
+      age: 0,
+      active: false,
+      telegraph: false,
+      hitFlash: 0,
+      speed: speedMap[kind],
+      cycleTimer: 1.2,
+      hitCooldown: 0,
+    });
+  }
+
+  private updateHazards(dt: number): void {
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      h.age += dt;
+      h.z += h.speed * dt;
+      if (h.hitFlash > 0) h.hitFlash = Math.max(0, h.hitFlash - dt);
+      if (h.hitCooldown > 0) h.hitCooldown = Math.max(0, h.hitCooldown - dt);
+
+      if (h.kind === 'plasmaVent') {
+        h.cycleTimer -= dt;
+        if (!h.telegraph && !h.active && h.cycleTimer <= 0) {
+          h.telegraph = true;
+          h.cycleTimer = 1.0;
+        } else if (h.telegraph && h.cycleTimer <= 0) {
+          h.telegraph = false;
+          h.active = true;
+          h.cycleTimer = 1.2;
+        } else if (h.active && h.cycleTimer <= 0) {
+          h.active = false;
+          h.cycleTimer = 1.4;
+        }
+        if (
+          !this.missionEnding &&
+          h.active &&
+          h.hitCooldown <= 0 &&
+          this.playerZ > h.z &&
+          this.playerZ < h.z + 7.2 &&
+          Math.abs(this.playerX - h.x) < 1.35
+        ) {
+          h.hitCooldown = 0.45;
+          this.damagePlayer(18);
+        }
+      } else if (h.kind === 'voidPortal') {
+        // Gently pull player toward rift + emit slow void orbs
+        const dx = h.x - this.playerX;
+        const dz = h.z - this.playerZ;
+        const dist = Math.hypot(dx, dz);
+        if (!this.missionEnding && dist > 0.8 && dist < 5.5 && this.dashTimer <= 0) {
+          const pull = (1 - dist / 5.5) * 3.4 * dt;
+          this.playerX = Math.max(-ARENA_X, Math.min(ARENA_X, this.playerX + (dx / dist) * pull));
+          this.playerZ = Math.max(ARENA_Z_MIN, Math.min(ARENA_Z_MAX, this.playerZ + (dz / dist) * pull));
+        }
+        h.cycleTimer -= dt;
+        if (h.cycleTimer <= 0 && h.z > -11.5 && h.z < 6.0) {
+          h.cycleTimer = 2.2;
+          const a = Math.atan2(this.playerX - h.x, this.playerZ - h.z);
+          this.spawnEnemyBullet(h.x, h.z, Math.sin(a) * 6.5, Math.cos(a) * 6.5, true);
+        }
+      }
+
+      if (!this.missionEnding && h.hitCooldown <= 0) {
+        if (h.kind === 'laserGate') {
+          if (Math.abs(this.playerZ - h.z) < 0.72 && Math.abs(this.playerX - h.x) < h.width * 0.5 + 0.4) {
+            h.hitCooldown = 0.5;
+            if (this.shieldTimer > 0) {
+              this.damageHazard(h, 999);
+              continue;
+            }
+            this.damagePlayer(24);
+          }
+        } else {
+          const colR = h.radius + (this.shieldTimer > 0 ? 1.45 : 0.6);
+          if (Math.hypot(h.x - this.playerX, h.z - this.playerZ) <= colR) {
+            h.hitCooldown = 0.5;
+            if (this.shieldTimer > 0) {
+              this.damageHazard(h, 999);
+              continue;
+            }
+            this.damagePlayer(24);
+            this.damageHazard(h, 45);
+            if (!this.hazards.includes(h)) continue;
+          }
+        }
+      }
+
+      if (h.z > 13.8) {
+        this.hazards.splice(i, 1);
+      }
+    }
+  }
+
+  private damageHazard(h: Hazard2D, dmg: number): void {
+    h.hp -= dmg;
+    h.hitFlash = 0.1;
+    this.audio.playEnemyHit();
+    if (h.hp <= 0) {
+      const idx = this.hazards.indexOf(h);
+      if (idx !== -1) this.hazards.splice(idx, 1);
+      const starsMap: Record<HazardKind, number> = {
+        asteroidWall: 3,
+        laserGate: 4,
+        plasmaVent: 3,
+        cryoShard: 4,
+        voidPortal: 5,
+      };
+      this.score += Math.round(220 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
+      this.spawnExplosion(h.x, h.z, h.kind === 'cryoShard' ? '#38bdf8' : h.kind === 'voidPortal' ? '#c084fc' : '#f97316', 1.35);
+      this.audio.playExplosion('medium');
+      this.spawnStarBurst(h.x, h.z, starsMap[h.kind]);
+
+      if (h.kind === 'cryoShard') {
+        // Giant ice crystal shatters into 6 dodgeable frost bolts!
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.3;
+          this.spawnEnemyBullet(h.x, h.z, Math.sin(a) * 6.8, Math.cos(a) * 6.8);
+        }
       }
     }
   }
@@ -990,6 +1421,12 @@ export class CanvasArcadeEngine implements IGameEngine {
       sniper: 76,
       shielded: 235,
       carrier: 290,
+      kamikaze: 30,
+      beamCruiser: 175,
+      splitter: 82,
+      bomber: 110,
+      cargo: 155,
+      miniboss: 640,
     };
     const radiusMap: Record<EnemyKind, number> = {
       scout: 0.78,
@@ -1000,6 +1437,12 @@ export class CanvasArcadeEngine implements IGameEngine {
       sniper: 0.95,
       shielded: 1.65,
       carrier: 1.85,
+      kamikaze: 0.76,
+      beamCruiser: 1.55,
+      splitter: 1.05,
+      bomber: 1.25,
+      cargo: 1.5,
+      miniboss: 2.05,
     };
     const scoreMap: Record<EnemyKind, number> = {
       scout: 120,
@@ -1010,6 +1453,12 @@ export class CanvasArcadeEngine implements IGameEngine {
       sniper: 420,
       shielded: 920,
       carrier: 1150,
+      kamikaze: 190,
+      beamCruiser: 840,
+      splitter: 380,
+      bomber: 520,
+      cargo: 1200,
+      miniboss: 2200,
     };
     const starsMap: Record<EnemyKind, number> = {
       scout: 2,
@@ -1020,15 +1469,23 @@ export class CanvasArcadeEngine implements IGameEngine {
       sniper: 6,
       shielded: 14,
       carrier: 16,
+      kamikaze: 3,
+      beamCruiser: 12,
+      splitter: 5,
+      bomber: 8,
+      cargo: 18,
+      miniboss: 14,
     };
     const maxHp = Math.round(baseHp[kind] * hpMult * diff.enemyHpMult);
     this.enemiesSpawned++;
+    const isCargo = kind === 'cargo';
+    const cargoDir = startX < 0 ? 1 : -1;
     this.enemies.push({
       id: this.nextEnemyId++,
       kind,
-      x: startX,
-      z: -14.5,
-      vx: 0,
+      x: isCargo ? (cargoDir > 0 ? -9.5 : 9.5) : startX,
+      z: isCargo ? -5.8 : -14.5,
+      vx: isCargo ? cargoDir * speed : 0,
       startX,
       hp: maxHp,
       maxHp,
@@ -1036,14 +1493,29 @@ export class CanvasArcadeEngine implements IGameEngine {
       pattern,
       speed,
       age: 0,
-      fireCooldown: kind === 'scout' ? 1.3 + Math.random() * 0.7 : 0.9 + Math.random() * 0.5,
+      fireCooldown: kind === 'scout' ? 1.3 + Math.random() * 0.7 : kind === 'bomber' ? 1.6 : kind === 'miniboss' ? 1.1 : 0.9 + Math.random() * 0.5,
       scoreValue: scoreMap[kind],
       starCount: starsMap[kind],
       squadId,
       hitFlash: 0,
       aimAngle: 0,
-      hoverTargetZ: kind === 'sniper' ? -7.2 - Math.random() * 1.4 : -5.2 - Math.random() * 2.2,
+      hoverTargetZ: kind === 'miniboss' ? -6.2 : kind === 'sniper' || kind === 'beamCruiser' ? -7.0 - Math.random() * 1.2 : -5.2 - Math.random() * 2.2,
+      divePhase: kind === 'kamikaze' ? 'approach' : undefined,
+      diveTimer: 0,
+      beamState: kind === 'beamCruiser' ? 'idle' : undefined,
+      beamCycleTimer: kind === 'beamCruiser' ? 2.1 : undefined,
+      beamHitCooldown: 0,
+      cloakAlpha: kind === 'bomber' ? 1 : undefined,
+      cargoDir: isCargo ? cargoDir : undefined,
     });
+
+    if (kind === 'cargo') {
+      this.audio.announce('convoy');
+      this.emitWorldCallout('GOLDEN CONVOY!', 0, -5.8, 'gold');
+    } else if (kind === 'miniboss') {
+      this.audio.announce('miniBoss');
+      this.emitWorldCallout('SECTOR ACE INBOUND!', 0, -6.5, 'red');
+    }
   }
 
   private spawnBoss(): void {
@@ -1151,11 +1623,36 @@ export class CanvasArcadeEngine implements IGameEngine {
       if (!remove && p.fromPlayer) {
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const e = this.enemies[j];
+          if (p.piercing && p.hitIds?.has(e.id)) continue;
           if (Math.hypot(p.x - e.x, p.z - e.z) <= p.radius + e.radius) {
             this.damageEnemy(e, p.damage);
-            this.spawnSparks(p.x, p.z, '#7dd3fc', 2);
-            remove = true;
-            break;
+            this.spawnSparks(p.x, p.z, p.piercing ? '#67e8f9' : '#7dd3fc', p.piercing ? 5 : 2);
+            if (p.piercing) {
+              p.hitIds?.add(e.id);
+            } else {
+              remove = true;
+              break;
+            }
+          }
+        }
+        if (!remove) {
+          for (let j = this.hazards.length - 1; j >= 0; j--) {
+            const h = this.hazards[j];
+            if (p.piercing && p.hitIds?.has(h.id)) continue;
+            const hitHazard =
+              h.kind === 'laserGate'
+                ? Math.abs(p.z - h.z) <= p.radius + 0.9 && Math.abs(p.x - h.x) <= h.width * 0.5 + 0.75
+                : Math.hypot(p.x - h.x, p.z - h.z) <= p.radius + h.radius;
+            if (hitHazard) {
+              this.damageHazard(h, p.damage);
+              this.spawnSparks(p.x, p.z, '#facc15', 3);
+              if (p.piercing) {
+                p.hitIds?.add(h.id);
+              } else {
+                remove = true;
+                break;
+              }
+            }
           }
         }
         if (!remove && this.boss && !this.boss.dying) {
@@ -1164,14 +1661,22 @@ export class CanvasArcadeEngine implements IGameEngine {
             if (Math.hypot(p.x - sp.x, p.z - sp.z) <= p.radius + 1.15) {
               this.damageBossSubPart(this.boss, sp, p.damage);
               this.spawnSparks(p.x, p.z, '#fbbf24', 2);
-              remove = true;
-              break;
+              if (p.piercing) {
+                p.hitIds?.add(-100);
+              } else {
+                remove = true;
+                break;
+              }
             }
           }
-          if (!remove && Math.hypot(p.x - this.boss.x, p.z - this.boss.z) <= p.radius + 2.35) {
+          if (!remove && !(p.piercing && p.hitIds?.has(-1)) && Math.hypot(p.x - this.boss.x, p.z - this.boss.z) <= p.radius + 2.35) {
             this.damageBossCore(this.boss, p.damage);
             this.spawnSparks(p.x, p.z, '#f97316', 2);
-            remove = true;
+            if (p.piercing) {
+              p.hitIds?.add(-1);
+            } else {
+              remove = true;
+            }
           }
         }
       } else if (!remove && !p.fromPlayer && !this.missionEnding) {
@@ -1261,7 +1766,45 @@ export class CanvasArcadeEngine implements IGameEngine {
       e.age += dt;
       const prevX = e.x;
 
-      if (e.pattern === 'straight') {
+      if (e.kind === 'cargo') {
+        const dir = e.cargoDir ?? 1;
+        e.x += dir * e.speed * dt;
+        e.z = -5.8 + Math.sin(e.age * 2.2) * 0.65;
+        e.vx = dir * e.speed;
+        if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+        if ((dir > 0 && e.x > 10.6) || (dir < 0 && e.x < -10.6)) {
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (e.kind === 'kamikaze') {
+        if (e.divePhase === 'approach') {
+          e.z += e.speed * dt;
+          if (e.z >= -8.8) {
+            e.divePhase = 'telegraph';
+            e.diveTimer = 0.65;
+            e.diveTelegraph = true;
+            e.diveTargetX = this.playerX;
+            e.diveTargetZ = this.playerZ;
+          }
+        } else if (e.divePhase === 'telegraph') {
+          e.diveTimer = (e.diveTimer ?? 0) - dt;
+          e.z += dt * 1.1;
+          if ((e.diveTimer ?? 0) <= 0) {
+            e.divePhase = 'diving';
+            e.diveTelegraph = false;
+            const dx = (e.diveTargetX ?? this.playerX) - e.x;
+            const dz = (e.diveTargetZ ?? this.playerZ) - e.z;
+            const d = Math.hypot(dx, dz) || 1;
+            e.diveVx = (dx / d) * 15.5;
+            e.diveVz = Math.max(8.5, (dz / d) * 15.5);
+          }
+        } else {
+          e.x += (e.diveVx ?? 0) * dt;
+          e.z += (e.diveVz ?? 14) * dt;
+        }
+      } else if (e.pattern === 'straight') {
         e.z += e.speed * dt;
       } else if (e.pattern === 'sine') {
         e.z += e.speed * dt;
@@ -1274,12 +1817,49 @@ export class CanvasArcadeEngine implements IGameEngine {
         e.x = e.startX - Math.sin(Math.min(Math.PI, e.age * 0.95)) * 8.5;
       } else if (e.pattern === 'hover') {
         if (e.z < e.hoverTargetZ) e.z += e.speed * 1.4 * dt;
-        else if (e.age > 11.5) e.z += e.speed * 1.15 * dt;
-        else e.x = e.startX + Math.sin(e.age * 1.1) * 2.4;
+        else if (e.kind !== 'miniboss' && e.age > 11.5) e.z += e.speed * 1.15 * dt;
+        else if (e.kind === 'beamCruiser' && e.beamState === 'firing') {
+          // Hold steady while firing vertical beam corridor
+        } else {
+          const span = e.kind === 'miniboss' ? 4.4 : 2.4;
+          const freq = e.kind === 'miniboss' ? 1.35 : 1.1;
+          e.x = e.startX + Math.sin(e.age * freq) * span;
+        }
       } else if (e.pattern === 'lunge') {
         e.z += e.speed * dt;
         const dx = this.playerX - e.x;
         e.x += Math.sign(dx) * Math.min(Math.abs(dx), dt * 3.1);
+      }
+
+      if (e.kind === 'bomber') {
+        e.cloakAlpha = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(e.age * 2.5));
+      }
+
+      if (e.kind === 'beamCruiser' && e.z >= e.hoverTargetZ - 0.8 && e.z < 5.0) {
+        if ((e.beamHitCooldown ?? 0) > 0) e.beamHitCooldown = (e.beamHitCooldown ?? 0) - dt;
+        e.beamCycleTimer = (e.beamCycleTimer ?? 2.0) - dt;
+        if (e.beamState === 'idle' && (e.beamCycleTimer ?? 0) <= 0) {
+          e.beamState = 'telegraph';
+          e.beamCycleTimer = 0.95;
+        } else if (e.beamState === 'telegraph' && (e.beamCycleTimer ?? 0) <= 0) {
+          e.beamState = 'firing';
+          e.beamCycleTimer = 1.1;
+          this.audio.playLaserActivate();
+        } else if (e.beamState === 'firing') {
+          if (
+            !this.missionEnding &&
+            (e.beamHitCooldown ?? 0) <= 0 &&
+            this.playerZ > e.z &&
+            Math.abs(this.playerX - e.x) < 0.95
+          ) {
+            e.beamHitCooldown = 0.4;
+            this.damagePlayer(20);
+          }
+          if ((e.beamCycleTimer ?? 0) <= 0) {
+            e.beamState = 'idle';
+            e.beamCycleTimer = 2.2;
+          }
+        }
       }
 
       e.x = Math.max(-9.2, Math.min(9.2, e.x));
@@ -1287,7 +1867,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       e.aimAngle = Math.atan2(this.playerX - e.x, this.playerZ - e.z);
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
 
-      if (e.z > -12.5 && e.z < 7.0) {
+      if (e.kind !== 'kamikaze' && e.kind !== 'beamCruiser' && e.z > -12.5 && e.z < 7.0) {
         e.fireCooldown -= dt * diff.enemyFireMult;
         if (e.fireCooldown <= 0) this.fireEnemyWeapon(e);
       }
@@ -1299,7 +1879,7 @@ export class CanvasArcadeEngine implements IGameEngine {
             this.damageEnemy(e, 999);
             continue;
           } else {
-            this.damagePlayer(28);
+            this.damagePlayer(e.kind === 'kamikaze' ? 32 : 28);
             this.damageEnemy(e, 60);
             if (!this.enemies.includes(e)) continue;
           }
@@ -1338,11 +1918,9 @@ export class CanvasArcadeEngine implements IGameEngine {
         this.spawnEnemyBullet(e.x, e.z + 1.2, Math.sin(a) * 8.8, Math.cos(a) * 8.8, delta === 0);
       }
     } else if (e.kind === 'sniper') {
-      // High-velocity precision rail bolt aimed straight at player
       e.fireCooldown = 1.95;
       this.spawnEnemyBullet(e.x, e.z + 1.0, (dx / dist) * 14.2, (dz / dist) * 14.2, true);
     } else if (e.kind === 'shielded') {
-      // Armored 3-shot heavy spread
       e.fireCooldown = 1.7;
       const base = Math.atan2(dx, dz);
       for (const delta of [-0.26, 0, 0.26]) {
@@ -1350,11 +1928,38 @@ export class CanvasArcadeEngine implements IGameEngine {
         this.spawnEnemyBullet(e.x, e.z + 1.0, Math.sin(a) * 9.2, Math.cos(a) * 9.2, true);
       }
     } else if (e.kind === 'carrier') {
-      // Twin-bay plasma barrage
       e.fireCooldown = 2.05;
       for (const side of [-1.05, 1.05]) {
         this.spawnEnemyBullet(e.x + side, e.z + 1.1, side * 1.4, 8.8, false);
         this.spawnEnemyBullet(e.x + side, e.z + 1.1, 0, 9.8, true);
+      }
+    } else if (e.kind === 'splitter') {
+      e.fireCooldown = 1.85;
+      const base = Math.atan2(dx, dz);
+      for (const delta of [-0.22, 0.22]) {
+        this.spawnEnemyBullet(e.x, e.z + 0.7, Math.sin(base + delta) * 8.4, Math.cos(base + delta) * 8.4);
+      }
+    } else if (e.kind === 'bomber') {
+      // Stealth Bomber drops cluster pulse mines while shimmering!
+      e.fireCooldown = 2.85;
+      if (this.enemies.length < 18) {
+        this.spawnEnemy('mine', Math.max(-7.5, Math.min(7.5, e.x)), 'lunge', 4.4, 0.75, null);
+        const dropped = this.enemies[this.enemies.length - 1];
+        if (dropped) dropped.z = e.z + 0.6;
+      }
+    } else if (e.kind === 'miniboss') {
+      // Sector Ace alternates aimed 5-way spreads & 8-way radial rings
+      e.fireCooldown = 1.35;
+      const base = Math.atan2(dx, dz);
+      if (Math.floor(e.age / 1.35) % 2 === 0) {
+        for (const delta of [-0.36, -0.18, 0, 0.18, 0.36]) {
+          this.spawnEnemyBullet(e.x, e.z + 1.3, Math.sin(base + delta) * 9.8, Math.cos(base + delta) * 9.8, delta === 0);
+        }
+      } else {
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + e.age;
+          this.spawnEnemyBullet(e.x, e.z + 0.8, Math.sin(a) * 8.0, Math.cos(a) * 8.0, k % 2 === 0);
+        }
       }
     } else if (e.kind === 'mine') {
       e.fireCooldown = 2.0;
@@ -1391,23 +1996,44 @@ export class CanvasArcadeEngine implements IGameEngine {
       const comboMult = this.getComboMult();
       this.score += Math.round(e.scoreValue * diff.scoreMult * comboMult);
 
-      const big = e.kind === 'frigate' || e.kind === 'turret' || e.kind === 'shielded' || e.kind === 'carrier';
-      this.spawnExplosion(e.x, e.z, big ? '#f97316' : '#fbbf24', big ? 1.55 : 1.0);
-      this.audio.playExplosion(big ? 'medium' : 'small');
-      if (big) this.screenShake = Math.max(this.screenShake, 0.32);
+      const big =
+        e.kind === 'frigate' ||
+        e.kind === 'turret' ||
+        e.kind === 'shielded' ||
+        e.kind === 'carrier' ||
+        e.kind === 'beamCruiser' ||
+        e.kind === 'cargo' ||
+        e.kind === 'miniboss';
+      this.spawnExplosion(e.x, e.z, e.kind === 'cargo' ? '#facc15' : big ? '#f97316' : '#fbbf24', e.kind === 'miniboss' ? 2.1 : big ? 1.55 : 1.0);
+      this.audio.playExplosion(e.kind === 'miniboss' ? 'boss' : big ? 'medium' : 'small');
+      if (big) this.screenShake = Math.max(this.screenShake, e.kind === 'miniboss' ? 0.55 : 0.32);
 
       this.spawnStarBurst(e.x, e.z, e.starCount);
 
       if (e.kind === 'carrier') {
-        // Drone Carrier releases 2 fast escort drones on death!
         for (const side of [-1.2, 1.2]) {
           this.spawnEnemy('scout', Math.max(-7.5, Math.min(7.5, e.x + side)), 'sine', 6.4, 0.85, null);
           const spawned = this.enemies[this.enemies.length - 1];
           if (spawned) spawned.z = e.z;
         }
+      } else if (e.kind === 'splitter') {
+        // Splitter splits into 3 fast micro-drones on death!
+        for (const offset of [-1.2, 0, 1.2]) {
+          this.spawnEnemy('scout', Math.max(-7.8, Math.min(7.8, e.x + offset)), 'straight', 7.4, 0.45, null);
+          const spawned = this.enemies[this.enemies.length - 1];
+          if (spawned) spawned.z = e.z;
+        }
       }
 
-      if (e.squadId !== null) {
+      if (e.kind === 'cargo') {
+        this.emitWorldCallout('CONVOY LOOT! +18★', e.x, e.z, 'gold');
+        this.spawnRandomPickup(e.x, e.z);
+      } else if (e.kind === 'miniboss') {
+        this.emitWorldCallout('SECTOR ACE DOWN!', e.x, e.z, 'gold');
+        if (!this.maybeDropCard(e.x, e.z, 0.5)) {
+          this.spawnRandomPickup(e.x, e.z);
+        }
+      } else if (e.squadId !== null) {
         const rem = (this.squadRemaining.get(e.squadId) ?? 1) - 1;
         this.squadRemaining.set(e.squadId, rem);
         if (rem === 0) {
@@ -1416,11 +2042,11 @@ export class CanvasArcadeEngine implements IGameEngine {
           this.emitWorldCallout('SQUAD WIPED! +500', e.x, e.z, 'gold');
           if (Math.random() < 0.65) this.spawnRandomPickup(e.x, e.z);
         }
-      } else if (e.kind === 'shielded' || e.kind === 'carrier') {
+      } else if (e.kind === 'shielded' || e.kind === 'carrier' || e.kind === 'beamCruiser') {
         if (!this.maybeDropCard(e.x, e.z, 0.2)) {
           this.spawnRandomPickup(e.x, e.z);
         }
-      } else if (e.kind === 'frigate') {
+      } else if (e.kind === 'frigate' || e.kind === 'bomber') {
         if (!this.maybeDropCard(e.x, e.z, 0.1)) {
           this.spawnRandomPickup(e.x, e.z);
         }
@@ -2218,6 +2844,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       : this.boss
         ? 1
         : Math.min(0.99, this.missionTime / Math.max(1, this.bossSpawnTime));
+    const miniBoss = this.enemies.find((e) => e.kind === 'miniboss') ?? null;
     this.callbacks.onHudUpdate({
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
@@ -2249,6 +2876,15 @@ export class CanvasArcadeEngine implements IGameEngine {
       comboTimerRatio: this.comboCount > 0 ? Math.max(0, Math.min(1, this.comboTimer / COMBO_WINDOW_SEC)) : 0,
       grazeCount: this.grazeCount,
       grazeMeterRatio: Math.max(0, Math.min(1, this.grazeMeter / GRAZE_OVERDRIVE_THRESHOLD)),
+      hasAfterburner: this.stats.afterburnerLevel > 0,
+      dashCooldownRatio:
+        this.stats.afterburnerLevel > 0
+          ? Math.max(0, Math.min(1, this.dashCooldownTimer / Math.max(0.1, this.stats.dashCooldown)))
+          : 0,
+      dashActive: this.dashTimer > 0,
+      miniBossName: miniBoss ? `${stageDef.code} SECTOR ACE` : null,
+      miniBossHp: miniBoss ? Math.ceil(miniBoss.hp) : 0,
+      miniBossMaxHp: miniBoss ? miniBoss.maxHp : 1,
     });
   }
 
@@ -2276,7 +2912,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       : null;
 
     const playerVisible =
-      this.hp > 0 && (this.invulnTimer <= 0 || this.shieldTimer > 0 || Math.floor(this.invulnTimer * 18) % 2 === 0);
+      this.hp > 0 && (this.invulnTimer <= 0 || this.shieldTimer > 0 || this.dashTimer > 0 || Math.floor(this.invulnTimer * 18) % 2 === 0);
 
     const state: CanvasRenderState = {
       mode: this.mode,
@@ -2294,16 +2930,19 @@ export class CanvasArcadeEngine implements IGameEngine {
       shieldRatio: this.shieldTimer > 0 ? this.shieldTimer / Math.max(0.1, this.stats.shieldDuration) : 0,
       laserActive: this.laserTimer > 0,
       overdriveActive: this.overdriveTimer > 0,
+      dashActive: this.dashTimer > 0,
       screenShake: this.screenShake,
       flashAlpha: this.flashAlpha,
       flashColor: this.flashColor,
       projectiles: this.projectiles,
       enemies: this.enemies,
+      hazards: this.hazards,
       boss: bossView,
       stars: this.stars,
       astronauts: this.astronauts,
       pickups: this.pickups,
       particles: this.particles,
+      lightningArcs: this.lightningArcs,
       drones: this.drones.map((d) => ({
         id: d.id,
         x: d.x,
