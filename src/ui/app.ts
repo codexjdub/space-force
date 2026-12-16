@@ -845,7 +845,8 @@ export class SpaceForceUI {
               ${
                 this.gamepadConnected
                   ? `
-                    <span><span class="keycap">L-STICK</span> Fly</span>
+                    <span><span class="keycap">L-STICK</span> / <span class="keycap">D-PAD</span> Fly</span>
+                    <span><span class="keycap">AUTO</span> Fire</span>
                     <span><span class="keycap">LB/A</span> Shield</span>
                     <span><span class="keycap">RB/X</span> Laser</span>
                     <span><span class="keycap">RT/B</span> Bomb</span>
@@ -854,6 +855,7 @@ export class SpaceForceUI {
                   `
                   : `
                     <span><span class="keycap">MOUSE</span> / <span class="keycap">WASD</span> / <span class="keycap">PAD</span> Fly</span>
+                    <span><span class="keycap">AUTO</span> Fire</span>
                     <span><span class="keycap">1</span> Shield</span>
                     <span><span class="keycap">2</span> Laser</span>
                     <span><span class="keycap">3</span> Bomb</span>
@@ -899,6 +901,13 @@ export class SpaceForceUI {
                 }</span>
                 <span class="launch-sub">${isEndlessSelected ? 'INFINITE BOSS RUSH' : 'READY TO SORTIE'}</span>
               </button>
+              <div class="panel-pad-hint">
+                ${
+                  this.gamepadConnected
+                    ? `<span><b>D-PAD / STICK</b> Move</span><span><b>LB/RB</b> Tabs</span><span><b>A</b> Select</span><span><b>B</b> Launch</span><span><b>START</b> Fly</span>`
+                    : `<span><b>AUTO-FIRE</b> On</span><span><b>CONTROLLER</b> Plug in &amp; press any button</span>`
+                }
+              </div>
             </div>
           </aside>
         </main>
@@ -1035,7 +1044,7 @@ export class SpaceForceUI {
     const summary = `
       <div class="cards-summary">
         <div class="cards-summary-title">${unlockedCount} / ${PILOT_CARDS.length} PILOT CARDS COLLECTED</div>
-        <div class="cards-summary-sub">Permanent passive perks · Rare drops from Elite Cruisers, Carriers & Sector Bosses.</div>
+        <div class="cards-summary-sub">Always active on every ship once unlocked (no equipping needed) · Awarded by Sector Bosses &amp; rare Elite/Boss Rush drops.</div>
       </div>
     `;
 
@@ -1054,13 +1063,13 @@ export class SpaceForceUI {
               <span class="card-rarity ${rarityClass}">${c.rarity}</span>
               <span class="card-name">${unlocked ? c.name : 'CLASSIFIED CARD'}</span>
             </div>
-            <span class="card-bonus-pill">${unlocked ? c.shortBonus : 'LOCKED'}</span>
+            <span class="card-bonus-pill">${unlocked ? `ACTIVE · ${c.shortBonus}` : 'LOCKED'}</span>
           </div>
           <div class="card-desc">
             ${
               unlocked
                 ? c.description
-                : 'Recover holographic Pilot Card drops from Elite Hostiles & Sector Bosses to permanently activate.'
+                : 'Defeat Sector Bosses or collect glowing gold Card drops from Elites & Boss Rush to unlock permanently.'
             }
           </div>
         </button>
@@ -1638,6 +1647,17 @@ export class SpaceForceUI {
           <button class="icon-btn ${this.save.showFps ? 'active' : ''}" id="pause-fps-toggle">
             ${this.save.showFps ? 'VISIBLE' : 'HIDDEN'}
           </button>
+        </div>
+
+        <div class="pause-controls-guide">
+          <div class="pause-guide-title">${this.gamepadConnected ? 'CONTROLLER FLIGHT CONTROLS (AUTO-FIRE)' : 'FLIGHT CONTROLS (AUTO-FIRE)'}</div>
+          <div class="pause-guide-keys">
+            ${
+              this.gamepadConnected
+                ? `<span><b>L-STICK / D-PAD</b> Fly</span><span><b>LB/A</b> Shield</span><span><b>RB/X</b> Laser</span><span><b>RT/B</b> Bomb</span><span><b>LT/Y</b> Dash</span>`
+                : `<span><b>MOUSE / WASD</b> Fly</span><span><b>1</b> Shield</span><span><b>2</b> Laser</span><span><b>3</b> Bomb</span><span><b>SHIFT</b> Dash</span>`
+            }
+          </div>
         </div>
 
         <div class="modal-actions">
