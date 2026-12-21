@@ -14,7 +14,16 @@ export type UpgradeKey =
 
 export type ShipId = 'vanguard' | 'aegis' | 'spectre' | 'valkyrie' | 'titan';
 
-export type HazardKind = 'asteroidWall' | 'laserGate' | 'plasmaVent' | 'cryoShard' | 'voidPortal';
+export type HazardKind =
+  | 'asteroidWall'
+  | 'laserGate'
+  | 'plasmaVent'
+  | 'cryoShard'
+  | 'voidPortal'
+  | 'fuelSilo'
+  | 'supplyCrate';
+
+export type DeckVariant = 'carrier' | 'barge' | 'citadel';
 
 export type DifficultyId = 'normal' | 'hard' | 'insane';
 

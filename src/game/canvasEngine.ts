@@ -8,6 +8,7 @@ import {
   getPilotCardDef,
   getStageDef,
   type ControlMode,
+  type DeckVariant,
   type DifficultyId,
   type HazardKind,
   type MissionResult,
@@ -43,6 +44,7 @@ import type {
   CanvasAstronautView,
   CanvasBossSubPartView,
   CanvasBossView,
+  CanvasDeckView,
   CanvasEnemyView,
   CanvasHazardView,
   CanvasLightningArcView,
@@ -87,12 +89,40 @@ interface Enemy2D extends CanvasEnemyView {
   beamCycleTimer?: number;
   beamHitCooldown?: number;
   cargoDir?: number;
+  deckId?: number;
+  deckOx?: number;
+  deckOz?: number;
+  smokeTimer?: number;
 }
 
 interface Hazard2D extends CanvasHazardView {
   speed: number;
   cycleTimer: number;
   hitCooldown: number;
+  deckId?: number;
+  deckOx?: number;
+  deckOz?: number;
+  detonated?: boolean;
+}
+
+interface Deck2D extends CanvasDeckView {
+  speed: number;
+  turretsRemaining: number;
+  smokeTimer: number;
+}
+
+interface DelayedExplosion2D {
+  delay: number;
+  x: number;
+  z: number;
+  color: string;
+  scale: number;
+  playSfx: boolean;
+  shake: number;
+  blastRadius?: number;
+  blastDmg?: number;
+  chainDepth?: number;
+  targetHazardId?: number;
 }
 
 interface LightningArc2D extends CanvasLightningArcView {
@@ -224,6 +254,7 @@ export class CanvasArcadeEngine implements IGameEngine {
   private astronautsRescued = 0;
   private nextEnemyId = 1;
   private nextHazardId = 100000;
+  private nextDeckId = 1;
   private nextSquadId = 1;
   private squadRemaining = new Map<number, number>();
   private pendingSpawns: PendingSpawn[] = [];
@@ -245,11 +276,14 @@ export class CanvasArcadeEngine implements IGameEngine {
   private screenShake = 0;
   private flashAlpha = 0;
   private flashColor = '#38bdf8';
+  private readonly MAX_PARTICLES = 320;
 
   // Active entities
   private projectiles: Projectile2D[] = [];
   private enemies: Enemy2D[] = [];
   private hazards: Hazard2D[] = [];
+  private decks: Deck2D[] = [];
+  private delayedExplosions: DelayedExplosion2D[] = [];
   private lightningArcs: LightningArc2D[] = [];
   private boss: Boss2D | null = null;
   private stars: Star2D[] = [];
@@ -518,11 +552,13 @@ export class CanvasArcadeEngine implements IGameEngine {
     }
 
     const bombDmg = this.stats.bombDamage;
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      this.damageEnemy(this.enemies[i], bombDmg);
+    for (const e of [...this.enemies]) {
+      if (!this.enemies.includes(e)) continue;
+      this.damageEnemy(e, bombDmg);
     }
-    for (let i = this.hazards.length - 1; i >= 0; i--) {
-      this.damageHazard(this.hazards[i], bombDmg);
+    for (const h of [...this.hazards]) {
+      if (!this.hazards.includes(h)) continue;
+      this.damageHazard(h, bombDmg);
     }
 
     if (this.boss && !this.boss.dying) {
@@ -583,14 +619,14 @@ export class CanvasArcadeEngine implements IGameEngine {
 
     // Plasma shockwave damages nearby enemies and hazards!
     const blastDmg = 35 + this.stats.afterburnerLevel * 15;
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
+    for (const e of [...this.enemies]) {
+      if (!this.enemies.includes(e)) continue;
       if (Math.hypot(e.x - this.playerX, e.z - this.playerZ) <= 3.8 + e.radius) {
         this.damageEnemy(e, blastDmg);
       }
     }
-    for (let i = this.hazards.length - 1; i >= 0; i--) {
-      const h = this.hazards[i];
+    for (const h of [...this.hazards]) {
+      if (!this.hazards.includes(h)) continue;
       if (Math.hypot(h.x - this.playerX, h.z - this.playerZ) <= 3.8 + h.radius) {
         this.damageHazard(h, blastDmg);
       }
@@ -605,6 +641,8 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.projectiles = [];
     this.enemies = [];
     this.hazards = [];
+    this.decks = [];
+    this.delayedExplosions = [];
     this.lightningArcs = [];
     this.boss = null;
     this.stars = [];
@@ -780,9 +818,11 @@ export class CanvasArcadeEngine implements IGameEngine {
     this.processSpawnQueue();
     this.updateWeapons(dt);
     this.updateProjectiles(dt);
+    this.updateDecks(dt);
     this.updateHazards(dt);
     this.updateEnemies(dt);
     this.updateBoss(dt);
+    this.updateDelayedExplosions(dt);
     this.updateStars(dt);
     this.updateAstronauts(dt);
     this.updatePickups(dt);
@@ -794,6 +834,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       !this.missionEnding &&
       this.pendingSpawns.length === 0 &&
       this.enemies.length === 0 &&
+      this.delayedExplosions.length === 0 &&
       !this.boss
     ) {
       this.endlessWaveTimer += dt;
@@ -924,16 +965,16 @@ export class CanvasArcadeEngine implements IGameEngine {
     const emitSparks = this.laserDamageTick >= 0.06;
     if (emitSparks) this.laserDamageTick = 0;
 
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
+    for (const e of [...this.enemies]) {
+      if (!this.enemies.includes(e)) continue;
       if (e.z < this.playerZ - 0.3 && Math.abs(e.x - this.playerX) < beamHalfWidth + e.radius) {
         this.damageEnemy(e, dps * dt);
         if (emitSparks) this.spawnSparks(e.x, e.z + 0.4, '#7dd3fc', 2);
       }
     }
 
-    for (let i = this.hazards.length - 1; i >= 0; i--) {
-      const h = this.hazards[i];
+    for (const h of [...this.hazards]) {
+      if (!this.hazards.includes(h)) continue;
       const hw = h.kind === 'laserGate' ? h.width * 0.5 : h.radius;
       if (h.z < this.playerZ - 0.2 && Math.abs(h.x - this.playerX) < beamHalfWidth + hw) {
         this.damageHazard(h, dps * dt);
@@ -1235,6 +1276,8 @@ export class CanvasArcadeEngine implements IGameEngine {
         });
       } else if (ev.type === 'hazard' && ev.hazardKind) {
         this.spawnHazard(ev.hazardKind, ev.hazardX ?? 0, ev.hazardWidth);
+      } else if (ev.type === 'deck' && ev.deckVariant) {
+        this.spawnDeckSetPiece(ev.deckVariant, ev.deckX ?? 0);
       } else if (ev.type === 'boss') {
         this.spawnBoss();
       } else if (ev.enemyKind) {
@@ -1250,7 +1293,7 @@ export class CanvasArcadeEngine implements IGameEngine {
     }
   }
 
-  private spawnHazard(kind: HazardKind, x: number, width?: number): void {
+  private spawnHazard(kind: HazardKind, x: number, width?: number): Hazard2D {
     const diff = getDifficultyDef(this.difficulty);
     const baseHp: Record<HazardKind, number> = {
       asteroidWall: 95,
@@ -1258,6 +1301,8 @@ export class CanvasArcadeEngine implements IGameEngine {
       plasmaVent: 120,
       cryoShard: 85,
       voidPortal: 145,
+      fuelSilo: 32,
+      supplyCrate: 28,
     };
     const radiusMap: Record<HazardKind, number> = {
       asteroidWall: 1.35,
@@ -1265,6 +1310,8 @@ export class CanvasArcadeEngine implements IGameEngine {
       plasmaVent: 1.15,
       cryoShard: 1.25,
       voidPortal: 1.35,
+      fuelSilo: 1.0,
+      supplyCrate: 0.95,
     };
     const speedMap: Record<HazardKind, number> = {
       asteroidWall: 3.4,
@@ -1272,9 +1319,11 @@ export class CanvasArcadeEngine implements IGameEngine {
       plasmaVent: 2.1,
       cryoShard: 3.0,
       voidPortal: 1.9,
+      fuelSilo: 2.8,
+      supplyCrate: 2.8,
     };
-    const maxHp = Math.round(baseHp[kind] * diff.enemyHpMult);
-    this.hazards.push({
+    const maxHp = Math.round(baseHp[kind] * (kind === 'fuelSilo' || kind === 'supplyCrate' ? 1 : diff.enemyHpMult));
+    const h: Hazard2D = {
       id: this.nextHazardId++,
       kind,
       x: Math.max(-6.2, Math.min(6.2, x)),
@@ -1290,14 +1339,295 @@ export class CanvasArcadeEngine implements IGameEngine {
       speed: speedMap[kind],
       cycleTimer: 1.2,
       hitCooldown: 0,
-    });
+    };
+    this.hazards.push(h);
+    return h;
+  }
+
+  private spawnDeckSetPiece(variant: DeckVariant, deckX: number): void {
+    const width = variant === 'carrier' ? 5.6 : variant === 'barge' ? 5.8 : 6.2;
+    const length = variant === 'carrier' ? 11.8 : variant === 'barge' ? 12.2 : 12.8;
+    const clampedX = Math.max(-3.6, Math.min(3.6, deckX));
+    const startZ = -21.5;
+
+    const deck: Deck2D = {
+      id: this.nextDeckId++,
+      variant,
+      x: clampedX,
+      z: startZ,
+      width,
+      length,
+      speed: 2.15,
+      age: 0,
+      turretsRemaining: 0,
+      destroyed: false,
+      destroyFade: 1,
+      craters: [],
+      smokeTimer: 0.25,
+    };
+
+    const layout: {
+      turrets: Array<[number, number]>;
+      silos: Array<[number, number]>;
+      crates: Array<[number, number]>;
+    } =
+      variant === 'carrier'
+        ? {
+            turrets: [[-1.6, -3.5], [1.6, -3.5], [-1.6, 2.5], [1.6, 2.5]],
+            silos: [[0, -0.8], [0, 3.8]],
+            crates: [[0, -4.4]],
+          }
+        : variant === 'barge'
+          ? {
+              turrets: [[-1.7, -3.8], [1.7, -3.8], [0, 0.0], [-1.7, 3.5], [1.7, 3.5]],
+              silos: [[-1.4, -1.0], [1.4, -1.0], [0, 2.2]],
+              crates: [[0, -4.8]],
+            }
+          : {
+              turrets: [[-1.8, -4.0], [1.8, -4.0], [-1.8, 0.0], [1.8, 0.0], [-1.8, 3.8], [1.8, 3.8]],
+              silos: [[0, -2.0], [0, 2.0]],
+              crates: [[-1.5, -4.9], [1.5, 4.9]],
+            };
+
+    this.decks.push(deck);
+    const turretHpMult = variant === 'citadel' ? 2.8 : variant === 'barge' ? 2.5 : 2.2;
+    for (const [ox, oz] of layout.turrets) {
+      this.spawnEnemy('turret', clampedX + ox, 'straight', deck.speed, turretHpMult, null);
+      const t = this.enemies[this.enemies.length - 1];
+      if (t) {
+        t.deckId = deck.id;
+        t.deckOx = ox;
+        t.deckOz = oz;
+        t.onDeck = true;
+        t.x = clampedX + ox;
+        t.z = startZ + oz;
+        deck.turretsRemaining++;
+      }
+    }
+
+    for (const [ox, oz] of layout.silos) {
+      const s = this.spawnHazard('fuelSilo', clampedX + ox);
+      s.deckId = deck.id;
+      s.deckOx = ox;
+      s.deckOz = oz;
+      s.x = clampedX + ox;
+      s.z = startZ + oz;
+    }
+
+    for (const [ox, oz] of layout.crates) {
+      const c = this.spawnHazard('supplyCrate', clampedX + ox);
+      c.deckId = deck.id;
+      c.deckOx = ox;
+      c.deckOz = oz;
+      c.x = clampedX + ox;
+      c.z = startZ + oz;
+    }
+
+    this.audio.announce('dreadnought');
+    this.emitWorldCallout('WARSHIP DETECTED BELOW!', clampedX, -7.5, 'red');
+  }
+
+  private addDeckCrater(deck: Deck2D, ox: number, oz: number): void {
+    deck.craters.push({ ox, oz, age: 0 });
+  }
+
+  private onDeckTurretDestroyed(deckId: number, ox: number, oz: number): void {
+    const deck = this.decks.find((d) => d.id === deckId);
+    if (!deck) return;
+    this.addDeckCrater(deck, ox, oz);
+    deck.turretsRemaining = Math.max(0, deck.turretsRemaining - 1);
+
+    if (deck.turretsRemaining <= 0 && !deck.destroyed) {
+      deck.destroyed = true;
+      deck.destroyFade = 1;
+      for (let k = 0; k < 7; k++) {
+        const ozBlast = -deck.length * 0.4 + k * (deck.length * 0.13);
+        const oxBlast = k % 2 === 0 ? -0.9 : 0.9;
+        this.delayedExplosions.push({
+          delay: k * 0.1,
+          x: deck.x + oxBlast,
+          z: deck.z + ozBlast,
+          color: k % 2 === 0 ? '#f97316' : '#fef08a',
+          scale: 1.65,
+          playSfx: true,
+          shake: 0.48,
+        });
+      }
+      const diff = getDifficultyDef(this.difficulty);
+      this.score += Math.round(1500 * diff.scoreMult * this.getComboMult());
+      this.spawnStarBurst(deck.x, deck.z, 20);
+      this.spawnRandomPickup(deck.x, deck.z);
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.06);
+      this.screenShake = Math.max(this.screenShake, 0.78);
+      this.flashAlpha = Math.max(this.flashAlpha, 0.22);
+      this.flashColor = '#f97316';
+      this.gamepad.rumble(360, 0.95, 0.7);
+      this.emitWorldCallout('WARSHIP DESTROYED! +20★', deck.x, Math.max(-7, Math.min(4, deck.z)), 'gold');
+    }
+  }
+
+  private updateDecks(dt: number): void {
+    for (let i = this.decks.length - 1; i >= 0; i--) {
+      const d = this.decks[i];
+      d.age += dt;
+      d.z += d.speed * dt;
+      for (const c of d.craters) c.age += dt;
+
+      if (d.craters.length > 0 || d.destroyed) {
+        d.smokeTimer -= dt;
+        if (d.smokeTimer <= 0) {
+          d.smokeTimer = d.destroyed ? 0.09 : 0.16;
+          if (d.craters.length > 0) {
+            const c = d.craters[Math.floor(Math.random() * d.craters.length)];
+            this.spawnSmokePuff(d.x + c.ox, d.z + c.oz, d.destroyed ? 0.9 : 0.65, true);
+            if (Math.random() < 0.55) {
+              this.spawnSparks(d.x + c.ox, d.z + c.oz, '#f97316', 2);
+            }
+          } else {
+            this.spawnSmokePuff(
+              d.x + (Math.random() - 0.5) * d.width * 0.6,
+              d.z + (Math.random() - 0.5) * d.length * 0.6,
+              0.9,
+              true
+            );
+          }
+        }
+      }
+
+      if (d.destroyed) {
+        d.destroyFade = Math.max(0.55, d.destroyFade - dt * 0.25);
+      }
+
+      if (d.z - d.length * 0.5 > 14.5) {
+        this.decks.splice(i, 1);
+      }
+    }
+  }
+
+  private triggerChainBlast(x: number, z: number, radius: number, dmg: number, chainDepth: number): void {
+    const enemiesSnap = [...this.enemies];
+    const hazardsSnap = [...this.hazards];
+
+    const scale = 1.85 + Math.min(0.6, chainDepth * 0.15);
+    this.spawnExplosion(x, z, '#f97316', scale);
+    this.flashAlpha = Math.max(this.flashAlpha, 0.22);
+    this.flashColor = '#f97316';
+    this.screenShake = Math.max(this.screenShake, 0.52);
+    this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+    this.gamepad.rumble(140, 0.7, 0.45);
+    this.audio.playChainBlast(chainDepth);
+
+    // Clear enemy bullets caught inside the explosion
+    const clearR = radius * 0.85;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      if (pr.fromPlayer) continue;
+      if (Math.hypot(pr.x - x, pr.z - z) <= clearR) {
+        this.spawnSparks(pr.x, pr.z, '#fef08a', 2);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Blast nearby enemies
+    for (const e of enemiesSnap) {
+      if (!this.enemies.includes(e)) continue;
+      if (Math.hypot(e.x - x, e.z - z) <= radius + e.radius) {
+        const effDmg = e.onDeck ? dmg * 0.55 : dmg;
+        this.damageEnemy(e, effDmg);
+      }
+    }
+
+    // Blast boss / sub-parts if inside blast radius
+    if (this.boss && !this.boss.dying) {
+      for (const sp of this.boss.subParts) {
+        if (!sp.alive) continue;
+        if (Math.hypot(sp.x - x, sp.z - z) <= radius + 1.2) {
+          this.damageBossSubPart(this.boss, sp, dmg * 0.75);
+        }
+      }
+      if (Math.hypot(this.boss.x - x, this.boss.z - z) <= radius + 2.4) {
+        this.damageBossCore(this.boss, dmg * 0.55);
+      }
+    }
+
+    // Chain-detonate nearby fuel silos with a crisp 0.1s domino delay & damage other hazards
+    for (const nh of hazardsSnap) {
+      if (!this.hazards.includes(nh)) continue;
+      if (Math.hypot(nh.x - x, nh.z - z) > radius + nh.radius) continue;
+      if (nh.kind === 'fuelSilo') {
+        if (!nh.detonated && chainDepth < 6) {
+          nh.detonated = true;
+          nh.hitFlash = 0.25;
+          this.delayedExplosions.push({
+            delay: 0.1,
+            x: nh.x,
+            z: nh.z,
+            color: '#f97316',
+            scale: 1.9,
+            playSfx: false,
+            shake: 0.52,
+            blastRadius: radius,
+            blastDmg: dmg,
+            chainDepth: chainDepth + 1,
+            targetHazardId: nh.id,
+          });
+        }
+      } else {
+        this.damageHazard(nh, dmg);
+      }
+    }
+
+    this.emitWorldCallout(chainDepth > 0 ? `${chainDepth + 1}x CHAIN BLAST!` : 'CHAIN BLAST!', x, z - 0.6, 'gold');
+  }
+
+  private updateDelayedExplosions(dt: number): void {
+    for (let i = this.delayedExplosions.length - 1; i >= 0; i--) {
+      const de = this.delayedExplosions[i];
+      de.delay -= dt;
+      if (de.delay > 0) continue;
+      this.delayedExplosions.splice(i, 1);
+
+      if (de.targetHazardId !== undefined) {
+        const idx = this.hazards.findIndex((h) => h.id === de.targetHazardId);
+        if (idx === -1) continue;
+        const h = this.hazards[idx];
+        const bx = h.x;
+        const bz = h.z;
+        this.hazards.splice(idx, 1);
+        if (h.deckId !== undefined) {
+          const deck = this.decks.find((d) => d.id === h.deckId);
+          if (deck) this.addDeckCrater(deck, h.deckOx ?? 0, h.deckOz ?? 0);
+        }
+        this.score += Math.round(240 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
+        this.spawnStarBurst(bx, bz, 4);
+        this.triggerChainBlast(bx, bz, de.blastRadius ?? 4.6, de.blastDmg ?? 135, de.chainDepth ?? 1);
+      } else {
+        this.spawnExplosion(de.x, de.z, de.color, de.scale);
+        if (de.playSfx) {
+          this.audio.playExplosion(de.scale >= 1.6 ? 'boss' : 'medium');
+        }
+        if (de.shake > 0) {
+          this.screenShake = Math.max(this.screenShake, de.shake);
+        }
+      }
+    }
   }
 
   private updateHazards(dt: number): void {
-    for (let i = this.hazards.length - 1; i >= 0; i--) {
-      const h = this.hazards[i];
+    for (const h of [...this.hazards]) {
+      if (!this.hazards.includes(h)) continue;
       h.age += dt;
-      h.z += h.speed * dt;
+      if (h.deckId !== undefined) {
+        const deck = this.decks.find((d) => d.id === h.deckId);
+        if (deck) {
+          h.x = deck.x + (h.deckOx ?? 0);
+          h.z = deck.z + (h.deckOz ?? 0);
+        } else {
+          h.z += 2.15 * dt;
+        }
+      } else {
+        h.z += h.speed * dt;
+      }
       if (h.hitFlash > 0) h.hitFlash = Math.max(0, h.hitFlash - dt);
       if (h.hitCooldown > 0) h.hitCooldown = Math.max(0, h.hitCooldown - dt);
 
@@ -1343,7 +1673,7 @@ export class CanvasArcadeEngine implements IGameEngine {
         }
       }
 
-      if (!this.missionEnding && h.hitCooldown <= 0) {
+      if (!this.missionEnding && h.hitCooldown <= 0 && h.kind !== 'supplyCrate') {
         if (h.kind === 'laserGate') {
           if (Math.abs(this.playerZ - h.z) < 0.72 && Math.abs(this.playerX - h.x) < h.width * 0.5 + 0.4) {
             h.hitCooldown = 0.5;
@@ -1361,32 +1691,63 @@ export class CanvasArcadeEngine implements IGameEngine {
               this.damageHazard(h, 999);
               continue;
             }
-            this.damagePlayer(24);
-            this.damageHazard(h, 45);
+            this.damagePlayer(h.kind === 'fuelSilo' ? 14 : 24);
+            this.damageHazard(h, h.kind === 'fuelSilo' ? 999 : 45);
             if (!this.hazards.includes(h)) continue;
           }
         }
       }
 
       if (h.z > 13.8) {
-        this.hazards.splice(i, 1);
+        const idx = this.hazards.indexOf(h);
+        if (idx !== -1) this.hazards.splice(idx, 1);
       }
     }
   }
 
   private damageHazard(h: Hazard2D, dmg: number): void {
+    if (!h || h.detonated || !this.hazards.includes(h)) return;
+    if (h.deckId !== undefined && h.z < -12.6) return;
     h.hp -= dmg;
-    h.hitFlash = 0.1;
+    h.hitFlash = 0.12;
     this.audio.playEnemyHit();
     if (h.hp <= 0) {
       const idx = this.hazards.indexOf(h);
       if (idx !== -1) this.hazards.splice(idx, 1);
+
+      if (h.deckId !== undefined) {
+        const deck = this.decks.find((d) => d.id === h.deckId);
+        if (deck) this.addDeckCrater(deck, h.deckOx ?? 0, h.deckOz ?? 0);
+      }
+
+      if (h.kind === 'fuelSilo') {
+        h.detonated = true;
+        this.score += Math.round(240 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
+        this.spawnStarBurst(h.x, h.z, 4);
+        this.triggerChainBlast(h.x, h.z, 4.6, 135, 0);
+        return;
+      }
+
+      if (h.kind === 'supplyCrate') {
+        this.score += Math.round(260 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
+        this.audio.playCrateBreak();
+        this.spawnExplosion(h.x, h.z, '#facc15', 1.15);
+        this.spawnStarBurst(h.x, h.z, 8);
+        if (Math.random() < 0.32) {
+          this.spawnRandomPickup(h.x, h.z);
+        }
+        this.emitWorldCallout('CRATE LOOT! +8★', h.x, h.z, 'gold');
+        return;
+      }
+
       const starsMap: Record<HazardKind, number> = {
         asteroidWall: 3,
         laserGate: 4,
         plasmaVent: 3,
         cryoShard: 4,
         voidPortal: 5,
+        fuelSilo: 4,
+        supplyCrate: 8,
       };
       this.score += Math.round(220 * getDifficultyDef(this.difficulty).scoreMult * this.getComboMult());
       this.spawnExplosion(h.x, h.z, h.kind === 'cryoShard' ? '#38bdf8' : h.kind === 'voidPortal' ? '#c084fc' : '#f97316', 1.35);
@@ -1610,7 +1971,10 @@ export class CanvasArcadeEngine implements IGameEngine {
           p.vx += ((dx / dist) * 23 - p.vx) * Math.min(1, dt * 7.5);
           p.vz += ((dz / dist) * 23 - p.vz) * Math.min(1, dt * 7.5);
         }
-        if (Math.random() < 0.4) {
+        if (Math.random() < 0.72) {
+          this.spawnSmokePuff(p.x, p.z + 0.3, 0.42, false);
+        }
+        if (Math.random() < 0.45) {
           this.spawnSparks(p.x, p.z + 0.25, '#fde047', 1);
         }
       }
@@ -1621,12 +1985,24 @@ export class CanvasArcadeEngine implements IGameEngine {
       let remove = p.life <= 0 || Math.abs(p.x) > 13 || p.z < -17 || p.z > 13.5;
 
       if (!remove && p.fromPlayer) {
-        for (let j = this.enemies.length - 1; j >= 0; j--) {
-          const e = this.enemies[j];
+        for (const e of [...this.enemies]) {
+          if (!this.enemies.includes(e)) continue;
           if (p.piercing && p.hitIds?.has(e.id)) continue;
           if (Math.hypot(p.x - e.x, p.z - e.z) <= p.radius + e.radius) {
             this.damageEnemy(e, p.damage);
-            this.spawnSparks(p.x, p.z, p.piercing ? '#67e8f9' : '#7dd3fc', p.piercing ? 5 : 2);
+            if (p.homing) {
+              this.spawnExplosion(p.x, p.z, '#f97316', 0.72);
+              const splashTargets = this.enemies.filter(
+                (other) => other !== e && Math.hypot(other.x - p.x, other.z - p.z) <= 1.85 + other.radius
+              );
+              for (const other of splashTargets) {
+                if (this.enemies.includes(other)) {
+                  this.damageEnemy(other, p.damage * 0.45);
+                }
+              }
+            } else {
+              this.spawnSparks(p.x, p.z, p.piercing ? '#67e8f9' : '#7dd3fc', p.piercing ? 5 : 2);
+            }
             if (p.piercing) {
               p.hitIds?.add(e.id);
             } else {
@@ -1636,8 +2012,8 @@ export class CanvasArcadeEngine implements IGameEngine {
           }
         }
         if (!remove) {
-          for (let j = this.hazards.length - 1; j >= 0; j--) {
-            const h = this.hazards[j];
+          for (const h of [...this.hazards]) {
+            if (!this.hazards.includes(h)) continue;
             if (p.piercing && p.hitIds?.has(h.id)) continue;
             const hitHazard =
               h.kind === 'laserGate'
@@ -1645,7 +2021,19 @@ export class CanvasArcadeEngine implements IGameEngine {
                 : Math.hypot(p.x - h.x, p.z - h.z) <= p.radius + h.radius;
             if (hitHazard) {
               this.damageHazard(h, p.damage);
-              this.spawnSparks(p.x, p.z, '#facc15', 3);
+              if (p.homing) {
+                this.spawnExplosion(p.x, p.z, '#f97316', 0.72);
+                const splashTargets = this.enemies.filter(
+                  (other) => Math.hypot(other.x - p.x, other.z - p.z) <= 1.85 + other.radius
+                );
+                for (const other of splashTargets) {
+                  if (this.enemies.includes(other)) {
+                    this.damageEnemy(other, p.damage * 0.45);
+                  }
+                }
+              } else {
+                this.spawnSparks(p.x, p.z, '#facc15', 3);
+              }
               if (p.piercing) {
                 p.hitIds?.add(h.id);
               } else {
@@ -1744,6 +2132,14 @@ export class CanvasArcadeEngine implements IGameEngine {
         best = { x: e.x, z: e.z };
       }
     }
+    for (const h of this.hazards) {
+      if (h.kind !== 'fuelSilo' || h.detonated || h.z < -12.5 || h.z > 9.5) continue;
+      const d = Math.hypot(h.x - x, h.z - z) * 1.15;
+      if (d < bestDist) {
+        bestDist = d;
+        best = { x: h.x, z: h.z };
+      }
+    }
     if (this.boss && !this.boss.dying) {
       for (const sp of this.boss.subParts) {
         if (!sp.alive) continue;
@@ -1778,7 +2174,15 @@ export class CanvasArcadeEngine implements IGameEngine {
         continue;
       }
 
-      if (e.kind === 'kamikaze') {
+      if (e.deckId !== undefined) {
+        const deck = this.decks.find((d) => d.id === e.deckId);
+        if (deck) {
+          e.x = deck.x + (e.deckOx ?? 0);
+          e.z = deck.z + (e.deckOz ?? 0);
+        } else {
+          e.z += 2.15 * dt;
+        }
+      } else if (e.kind === 'kamikaze') {
         if (e.divePhase === 'approach') {
           e.z += e.speed * dt;
           if (e.z >= -8.8) {
@@ -1867,12 +2271,24 @@ export class CanvasArcadeEngine implements IGameEngine {
       e.aimAngle = Math.atan2(this.playerX - e.x, this.playerZ - e.z);
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
 
+      if (e.maxHp >= 55 && e.hp / e.maxHp < 0.55 && e.z > -13 && e.z < 11) {
+        e.smokeTimer = (e.smokeTimer ?? 0) - dt;
+        if (e.smokeTimer <= 0) {
+          const critical = e.hp / e.maxHp < 0.25;
+          e.smokeTimer = critical ? 0.055 : 0.09;
+          this.spawnSmokePuff(e.x + (Math.random() - 0.5) * 0.45, e.z - 0.1, critical ? 0.72 : 0.55, true);
+          if (Math.random() < (critical ? 0.75 : 0.35)) {
+            this.spawnSparks(e.x + (Math.random() - 0.5) * 0.35, e.z, '#f97316', critical ? 2 : 1);
+          }
+        }
+      }
+
       if (e.kind !== 'kamikaze' && e.kind !== 'beamCruiser' && e.z > -12.5 && e.z < 7.0) {
         e.fireCooldown -= dt * diff.enemyFireMult;
         if (e.fireCooldown <= 0) this.fireEnemyWeapon(e);
       }
 
-      if (!this.missionEnding) {
+      if (!this.missionEnding && !e.onDeck) {
         const colR = e.radius + (this.shieldTimer > 0 ? 1.5 : 0.65);
         if (Math.hypot(e.x - this.playerX, e.z - this.playerZ) <= colR) {
           if (this.shieldTimer > 0) {
@@ -1980,6 +2396,8 @@ export class CanvasArcadeEngine implements IGameEngine {
   }
 
   private damageEnemy(e: Enemy2D, dmg: number): void {
+    if (!e || !this.enemies.includes(e)) return;
+    if (e.onDeck && e.z < -12.6) return;
     e.hp -= dmg;
     e.hitFlash = 0.1;
     this.audio.playEnemyHit();
@@ -2004,9 +2422,39 @@ export class CanvasArcadeEngine implements IGameEngine {
         e.kind === 'beamCruiser' ||
         e.kind === 'cargo' ||
         e.kind === 'miniboss';
+      const heavyRoll =
+        e.kind === 'frigate' ||
+        e.kind === 'shielded' ||
+        e.kind === 'carrier' ||
+        e.kind === 'beamCruiser' ||
+        e.kind === 'cargo' ||
+        e.kind === 'miniboss';
       this.spawnExplosion(e.x, e.z, e.kind === 'cargo' ? '#facc15' : big ? '#f97316' : '#fbbf24', e.kind === 'miniboss' ? 2.1 : big ? 1.55 : 1.0);
       this.audio.playExplosion(e.kind === 'miniboss' ? 'boss' : big ? 'medium' : 'small');
-      if (big) this.screenShake = Math.max(this.screenShake, e.kind === 'miniboss' ? 0.55 : 0.32);
+      this.screenShake = Math.max(
+        this.screenShake,
+        big ? (e.kind === 'miniboss' ? 0.58 : 0.36) : Math.min(0.16, 0.09 + this.comboCount * 0.008)
+      );
+
+      if (heavyRoll) {
+        const extra = e.kind === 'miniboss' ? 4 : 2;
+        this.hitStopTimer = Math.max(this.hitStopTimer, e.kind === 'miniboss' ? 0.055 : 0.028);
+        for (let k = 1; k <= extra; k++) {
+          this.delayedExplosions.push({
+            delay: 0.09 * k,
+            x: e.x + (Math.random() - 0.5) * 1.8,
+            z: e.z + (Math.random() - 0.5) * 1.8,
+            color: k % 2 === 0 ? '#fef08a' : '#f97316',
+            scale: e.kind === 'miniboss' ? 1.45 : 1.15,
+            playSfx: true,
+            shake: 0.25,
+          });
+        }
+      }
+
+      if (e.deckId !== undefined) {
+        this.onDeckTurretDestroyed(e.deckId, e.deckOx ?? 0, e.deckOz ?? 0);
+      }
 
       this.spawnStarBurst(e.x, e.z, e.starCount);
 
@@ -2058,6 +2506,17 @@ export class CanvasArcadeEngine implements IGameEngine {
     const b = this.boss;
     if (!b) return;
     b.age += dt;
+
+    if (!b.dying) {
+      if (b.hp / b.maxHp < 0.55 && Math.random() < dt * 7) {
+        this.spawnSmokePuff(b.x + (Math.random() - 0.5) * 3.0, b.z + (Math.random() - 0.5) * 1.4, 0.85, true);
+      }
+      for (const sp of b.subParts) {
+        if (!sp.alive && Math.random() < dt * 3.5) {
+          this.spawnSparks(sp.x, sp.z, '#f97316', 1);
+        }
+      }
+    }
 
     if (b.dying) {
       b.deathTimer -= dt;
@@ -2481,15 +2940,19 @@ export class CanvasArcadeEngine implements IGameEngine {
   }
 
   private spawnStarBurst(x: number, z: number, count: number): void {
-    for (let i = 0; i < count; i++) {
+    if (count <= 0) return;
+    const orbs = this.stars.length >= 36 ? Math.min(count, 3) : Math.min(count, 10);
+    const baseVal = Math.floor(count / orbs);
+    const rem = count % orbs;
+    for (let i = 0; i < orbs; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 1.6 + Math.random() * 3.8;
+      const spd = 2.4 + Math.random() * 5.0;
       this.stars.push({
         x,
         z,
         vx: Math.cos(a) * spd,
         vz: Math.sin(a) * spd - 0.8,
-        value: 1,
+        value: baseVal + (i < rem ? 1 : 0),
         age: 0,
         magnetized: false,
       });
@@ -2525,7 +2988,7 @@ export class CanvasArcadeEngine implements IGameEngine {
           this.spawnSparks(s.x, s.z, '#facc15', 3);
         }
         this.starsCollected += s.value;
-        this.score += Math.round(25 * this.getComboMult());
+        this.score += Math.round(25 * s.value * this.getComboMult());
         this.audio.playStarPickup();
         this.stars.splice(i, 1);
         continue;
@@ -2639,10 +3102,34 @@ export class CanvasArcadeEngine implements IGameEngine {
     }
   }
 
+  private enforceParticleCap(): void {
+    while (this.particles.length >= this.MAX_PARTICLES) {
+      let evictIdx = this.particles.findIndex((p) => p.kind !== 'ring');
+      if (evictIdx === -1) evictIdx = 0;
+      this.particles.splice(evictIdx, 1);
+    }
+  }
+
+  private spawnSmokePuff(x: number, z: number, size: number, dark = true): void {
+    this.enforceParticleCap();
+    this.particles.push({
+      x,
+      z,
+      vx: (Math.random() - 0.5) * (dark ? 1.4 : 0.7),
+      vz: dark ? 1.6 + Math.random() * 1.1 : 1.0 + Math.random() * 0.7,
+      life: dark ? 0.55 + Math.random() * 0.28 : 0.28 + Math.random() * 0.16,
+      maxLife: dark ? 0.83 : 0.44,
+      size: size * (dark ? 0.85 + Math.random() * 0.4 : 0.55 + Math.random() * 0.3),
+      color: dark ? '#334155' : '#cbd5e1',
+      kind: 'smoke',
+    });
+  }
+
   private spawnExplosion(x: number, z: number, color: string, scale: number): void {
     // Rich clustered fireball puffs
-    const puffs = Math.max(7, Math.round(7 * scale));
+    const puffs = Math.min(13, Math.max(7, Math.round(7 * scale)));
     for (let i = 0; i < puffs; i++) {
+      this.enforceParticleCap();
       const a = (i / puffs) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
       const spd = (0.9 + Math.random() * 4.4) * scale;
       this.particles.push({
@@ -2657,9 +3144,10 @@ export class CanvasArcadeEngine implements IGameEngine {
         kind: 'explosion',
       });
     }
-    // Tumbling metallic / neon hull shards
-    const shards = Math.max(5, Math.round(6 * scale));
+    // Tumbling metallic / fiery hull shards
+    const shards = Math.min(12, Math.max(5, Math.round(6 * scale)));
     for (let i = 0; i < shards; i++) {
+      this.enforceParticleCap();
       const a = Math.random() * Math.PI * 2;
       const spd = (3.2 + Math.random() * 6.8) * scale;
       this.particles.push({
@@ -2677,24 +3165,28 @@ export class CanvasArcadeEngine implements IGameEngine {
       });
     }
     // Lingering smoke puffs
-    for (let i = 0; i < 3; i++) {
-      this.particles.push({
-        x: x + (Math.random() - 0.5) * 0.7 * scale,
-        z: z + (Math.random() - 0.5) * 0.7 * scale,
-        vx: (Math.random() - 0.5) * 1.4,
-        vz: 1.6 + Math.random() * 1.2,
-        life: 0.55 + Math.random() * 0.3,
-        maxLife: 0.85,
-        size: scale * (0.85 + Math.random() * 0.45),
-        color: '#334155',
-        kind: 'smoke',
-      });
+    const smokeCount = Math.min(6, Math.max(2, Math.round(3 * scale)));
+    for (let i = 0; i < smokeCount; i++) {
+      this.spawnSmokePuff(
+        x + (Math.random() - 0.5) * 0.7 * scale,
+        z + (Math.random() - 0.5) * 0.7 * scale,
+        scale,
+        true
+      );
     }
     this.spawnRing(x, z, color, scale * 1.25);
-    this.spawnSparks(x, z, '#fef08a', Math.round(9 * scale));
+    if (scale >= 1.4) {
+      this.spawnRing(x, z, '#fef08a', scale * 0.9);
+    }
+    if (scale >= 1.6) {
+      this.flashAlpha = Math.max(this.flashAlpha, Math.min(0.24, 0.1 + scale * 0.04));
+      this.flashColor = color;
+    }
+    this.spawnSparks(x, z, '#fef08a', Math.min(16, Math.round(9 * scale)));
   }
 
   private spawnRing(x: number, z: number, color: string, size: number): void {
+    this.enforceParticleCap();
     this.particles.push({
       x,
       z,
@@ -2710,6 +3202,7 @@ export class CanvasArcadeEngine implements IGameEngine {
 
   private spawnSparks(x: number, z: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
+      this.enforceParticleCap();
       const a = Math.random() * Math.PI * 2;
       const spd = 4 + Math.random() * 7;
       this.particles.push({
@@ -2934,6 +3427,7 @@ export class CanvasArcadeEngine implements IGameEngine {
       screenShake: this.screenShake,
       flashAlpha: this.flashAlpha,
       flashColor: this.flashColor,
+      decks: this.decks,
       projectiles: this.projectiles,
       enemies: this.enemies,
       hazards: this.hazards,

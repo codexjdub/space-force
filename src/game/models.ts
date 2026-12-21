@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getShipDef, type DroneId, type HazardKind, type ShipId } from '../types';
+import { getShipDef, type DeckVariant, type DroneId, type HazardKind, type ShipId } from '../types';
 
 export interface PlayerModelHandle {
   group: THREE.Group;
@@ -1159,7 +1159,7 @@ export function createStarMesh(): THREE.Mesh {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xf59e0b,
-    emissiveIntensity: 1.4,
+    emissiveIntensity: 0.52,
     metalness: 0.78,
     roughness: 0.2,
   });
@@ -1499,6 +1499,74 @@ export function createHazardModel(kind: HazardKind, width = 3.2): HazardModelHan
     return { group, spinPart };
   }
 
+  if (kind === 'fuelSilo') {
+    const spinPart = new THREE.Group();
+    const tank = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 0.72, 1.35, 12),
+      makeMetallic(0xdc2626, 0.34, 0.58, 0x7f1d1d, 0.35)
+    );
+    tank.position.y = 0.2;
+    spinPart.add(tank);
+
+    const bandMat = makeGlow(0xfacc15, 1.35);
+    for (const yOff of [-0.18, 0.52]) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.71, 0.08, 6, 16), bandMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = yOff;
+      spinPart.add(band);
+    }
+
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.54, 0.68, 0.22, 12),
+      makeMetallic(0x334155, 0.4, 0.75)
+    );
+    cap.position.y = 0.96;
+    spinPart.add(cap);
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), makeGlow(0xf97316, 2.4));
+    beacon.position.y = 1.12;
+    spinPart.add(beacon);
+
+    const dangerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 1.18, 20),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.48, side: THREE.DoubleSide })
+    );
+    dangerRing.rotation.x = -Math.PI / 2;
+    dangerRing.position.y = -0.35;
+    group.add(dangerRing);
+
+    group.add(spinPart);
+    return { group, spinPart };
+  }
+
+  if (kind === 'supplyCrate') {
+    const spinPart = new THREE.Group();
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.96, 1.18),
+      makeMetallic(0x475569, 0.36, 0.72)
+    );
+    box.position.y = 0.14;
+    spinPart.add(box);
+
+    const goldTrimMat = makeMetallic(0xfacc15, 0.24, 0.85, 0xb45309, 0.4);
+    const frameX = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.2, 1.26), goldTrimMat);
+    frameX.position.y = 0.14;
+    spinPart.add(frameX);
+    const frameZ = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.04, 1.24), goldTrimMat);
+    frameZ.position.y = 0.14;
+    spinPart.add(frameZ);
+    const frameW = new THREE.Mesh(new THREE.BoxGeometry(1.24, 1.04, 0.22), goldTrimMat);
+    frameW.position.y = 0.14;
+    spinPart.add(frameW);
+
+    const topEmblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), makeGlow(0xfef08a, 2.2));
+    topEmblem.position.y = 0.82;
+    spinPart.add(topEmblem);
+
+    group.add(spinPart);
+    return { group, spinPart };
+  }
+
   // voidPortal
   const spinPart = new THREE.Group();
   const blackCore = new THREE.Mesh(
@@ -1521,5 +1589,145 @@ export function createHazardModel(kind: HazardKind, width = 3.2): HazardModelHan
   group.add(spinPart);
   return { group, spinPart };
 }
+
+export interface DeckModelHandle {
+  group: THREE.Group;
+  hullMats: THREE.MeshStandardMaterial[];
+  thrusters: THREE.Mesh[];
+}
+
+export function createDeckModel(variant: DeckVariant, width: number, length: number): DeckModelHandle {
+  const group = new THREE.Group();
+  const hullMats: THREE.MeshStandardMaterial[] = [];
+  const thrusters: THREE.Mesh[] = [];
+
+  const mainColor = variant === 'carrier' ? 0x1e293b : variant === 'barge' ? 0x3b2f24 : 0x1f1933;
+  const trimColor = variant === 'carrier' ? 0x334155 : variant === 'barge' ? 0x57402d : 0x3b2d5c;
+  const stripeColor = variant === 'carrier' ? 0xfacc15 : variant === 'barge' ? 0xf97316 : 0x38bdf8;
+  const glowColor = variant === 'carrier' ? 0x38bdf8 : variant === 'barge' ? 0xf97316 : 0xc084fc;
+
+  const deckMat = makeMetallic(mainColor, 0.56, 0.62);
+  const trimMat = makeMetallic(trimColor, 0.48, 0.68);
+  const darkMat = makeMetallic(0x0f172a, 0.62, 0.55);
+  const stripeMat = makeGlow(stripeColor, variant === 'carrier' ? 0.55 : 0.95);
+  hullMats.push(deckMat, trimMat, darkMat);
+
+  // Main armored flight deck slab
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.62, length), deckMat);
+  slab.position.set(0, -0.05, 0);
+  group.add(slab);
+
+  // Lower keel volume for strong 3D depth underneath flight plane
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 0.95, length * 0.92), darkMat);
+  keel.position.set(0, -0.82, 0);
+  group.add(keel);
+
+  // Beveled front prow
+  const prow = new THREE.Mesh(
+    new THREE.ConeGeometry(width * 0.42, 2.3, 4),
+    trimMat
+  );
+  prow.rotation.x = Math.PI / 2;
+  prow.rotation.y = Math.PI / 4;
+  prow.scale.set(1.18, 1.0, 0.28);
+  prow.position.set(0, -0.1, length * 0.5 + 0.8);
+  group.add(prow);
+
+  // Armored side rails & recessed gun bays
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.78, length * 0.94), trimMat);
+    rail.position.set(side * (width * 0.5 + 0.08), 0.04, 0);
+    group.add(rail);
+
+    const bayCount = variant === 'citadel' ? 4 : 3;
+    for (let i = 0; i < bayCount; i++) {
+      const bz = -length * 0.34 + (i / Math.max(1, bayCount - 1)) * length * 0.68;
+      const wingSponson = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 1.45), trimMat);
+      wingSponson.position.set(side * (width * 0.5 + 0.32), -0.1, bz);
+      group.add(wingSponson);
+
+      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.6), stripeMat);
+      beacon.position.set(side * (width * 0.5 + 0.16), 0.46, bz);
+      group.add(beacon);
+    }
+  }
+
+  // Variant-specific top deck markings / reactor conduits
+  if (variant === 'carrier') {
+    for (let z = -length * 0.4; z <= length * 0.4; z += 1.65) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.85), stripeMat);
+      dash.position.set(0, 0.29, z);
+      group.add(dash);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 2.3), trimMat);
+    bridge.position.set(width * 0.5 - 0.55, 0.52, -length * 0.12);
+    group.add(bridge);
+  } else if (variant === 'barge') {
+    for (const sx of [-width * 0.18, width * 0.18]) {
+      const conduit = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, length * 0.86), stripeMat);
+      conduit.position.set(sx, 0.28, 0);
+      group.add(conduit);
+    }
+    for (let z = -length * 0.36; z <= length * 0.36; z += 2.6) {
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(width * 0.96, 0.18, 0.35), darkMat);
+      girder.position.set(0, 0.32, z);
+      group.add(girder);
+    }
+  } else {
+    // Citadel obsidian-violet energy ribs
+    for (let z = -length * 0.38; z <= length * 0.38; z += 2.1) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.12, 0.22), stripeMat);
+      rib.position.set(0, 0.3, z);
+      group.add(rib);
+    }
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, length * 0.88), makeGlow(0xe879f9, 1.05));
+    spine.position.set(0, 0.29, 0);
+    group.add(spine);
+  }
+
+  // Rear thruster exhaust cones
+  const thrusterOffsets =
+    variant === 'carrier'
+      ? [-width * 0.28, 0, width * 0.28]
+      : variant === 'barge'
+        ? [-width * 0.24, width * 0.24]
+        : [-width * 0.34, -width * 0.12, width * 0.12, width * 0.34];
+  const thrusterMat = new THREE.MeshBasicMaterial({
+    color: glowColor,
+    transparent: true,
+    opacity: 0.78,
+  });
+  for (const tx of thrusterOffsets) {
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 0.85, 8), darkMat);
+    nozzle.rotation.x = Math.PI / 2;
+    nozzle.position.set(tx, -0.1, -length * 0.5 - 0.3);
+    group.add(nozzle);
+
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.4, 2.3, 8), thrusterMat);
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.set(tx, -0.1, -length * 0.5 - 1.55);
+    group.add(flame);
+    thrusters.push(flame);
+  }
+
+  return { group, hullMats, thrusters };
+}
+
+export function createDeckCraterMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const scorch = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.72, 0.84, 0.12, 10),
+    new THREE.MeshBasicMaterial({ color: 0x090b12 })
+  );
+  g.add(scorch);
+  const ember = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.42, 0.16, 8),
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
+  );
+  ember.position.y = 0.04;
+  g.add(ember);
+  return g;
+}
+
 
 

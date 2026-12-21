@@ -1,4 +1,4 @@
-import type { ControlMode, DifficultyId, DroneId, HazardKind, HudSnapshot, MissionResult, SaveData, ShipId, StageDef } from '../types';
+import type { ControlMode, DeckVariant, DifficultyId, DroneId, HazardKind, HudSnapshot, MissionResult, SaveData, ShipId, StageDef } from '../types';
 import type { EnemyKind, PickupKind } from './models';
 
 export type GamepadMenuAction =
@@ -73,6 +73,26 @@ export interface CanvasEnemyView {
   diveTelegraph?: boolean;
   diveTargetX?: number;
   diveTargetZ?: number;
+  onDeck?: boolean;
+}
+
+export interface CanvasDeckCraterView {
+  ox: number;
+  oz: number;
+  age: number;
+}
+
+export interface CanvasDeckView {
+  id: number;
+  variant: DeckVariant;
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  age: number;
+  destroyed: boolean;
+  destroyFade: number;
+  craters: CanvasDeckCraterView[];
 }
 
 export interface CanvasHazardView {
@@ -185,6 +205,7 @@ export interface CanvasRenderState {
   screenShake: number;
   flashAlpha: number;
   flashColor: string;
+  decks: CanvasDeckView[];
   projectiles: CanvasProjectileView[];
   enemies: CanvasEnemyView[];
   hazards: CanvasHazardView[];

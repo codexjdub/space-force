@@ -2,6 +2,7 @@ import type { ShipId, StageTheme } from '../types';
 import type {
   CanvasAstronautView,
   CanvasBossView,
+  CanvasDeckView,
   CanvasDroneView,
   CanvasEnemyView,
   CanvasHazardView,
@@ -874,7 +875,10 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       this.drawHangarShowcase(g, state);
     } else {
       this.drawBackground(g, state);
+      for (const deck of state.decks) this.drawDeck(g, deck);
       for (const a of state.astronauts) this.drawAstronaut(g, a);
+      for (const h of state.hazards) this.drawHazard(g, h);
+      for (const e of state.enemies) if (e.onDeck) this.drawEnemy(g, e);
 
       for (const s of state.stars) {
         const p = this.worldToBuf(s.x, s.z);
@@ -883,8 +887,7 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       }
 
       for (const pk of state.pickups) this.drawPickup(g, pk);
-      for (const h of state.hazards) this.drawHazard(g, h);
-      for (const e of state.enemies) this.drawEnemy(g, e);
+      for (const e of state.enemies) if (!e.onDeck) this.drawEnemy(g, e);
       if (state.boss) this.drawBoss(g, state.boss);
 
       if (state.playerVisible && state.laserActive) {
@@ -1868,6 +1871,152 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
     }
   }
 
+  private drawDeck(g: CanvasRenderingContext2D, deck: CanvasDeckView): void {
+    const pTL = this.worldToBuf(deck.x - deck.width * 0.5, deck.z - deck.length * 0.5);
+    const pBR = this.worldToBuf(deck.x + deck.width * 0.5, deck.z + deck.length * 0.5);
+    const x = pTL.x;
+    const y = pTL.y;
+    const w = Math.max(24, pBR.x - pTL.x);
+    const h = Math.max(40, pBR.y - pTL.y);
+    const cx = Math.round(x + w * 0.5);
+
+    const pal =
+      deck.variant === 'carrier'
+        ? { outer: '#0f172a', body: '#2a3a54', trim: '#475569', accent: '#facc15', glow: '#38bdf8' }
+        : deck.variant === 'barge'
+          ? { outer: '#1a1109', body: '#3b2f24', trim: '#57402d', accent: '#f97316', glow: '#fb923c' }
+          : { outer: '#0e0a1a', body: '#1f1933', trim: '#3b2d5c', accent: '#38bdf8', glow: '#e879f9' };
+
+    g.save();
+    if (deck.destroyed) {
+      g.globalAlpha = 0.92;
+    }
+
+    // Drop shadow underneath warship deck
+    g.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    g.fillRect(x - 4, y + 6, w + 8, h + 14);
+
+    // Tapered forward prow
+    pxPoly(
+      g,
+      [
+        [x + 4, y + h],
+        [x + w - 4, y + h],
+        [cx + Math.round(w * 0.24), y + h + 16],
+        [cx - Math.round(w * 0.24), y + h + 16],
+      ],
+      pal.outer
+    );
+    pxPoly(
+      g,
+      [
+        [x + 6, y + h - 1],
+        [x + w - 6, y + h - 1],
+        [cx + Math.round(w * 0.2), y + h + 13],
+        [cx - Math.round(w * 0.2), y + h + 13],
+      ],
+      deck.destroyed ? '#273244' : pal.trim
+    );
+
+    // Animated stern thrusters (hidden when destroyed)
+    if (!deck.destroyed) {
+      const txList =
+        deck.variant === 'carrier'
+          ? [0.22, 0.5, 0.78]
+          : deck.variant === 'barge'
+            ? [0.28, 0.72]
+            : [0.18, 0.39, 0.61, 0.82];
+      const flameLen = 14 + Math.round(Math.sin(deck.age * 32) * 4);
+      for (const f of txList) {
+        const tx = Math.round(x + w * f);
+        g.fillStyle = '#1e293b';
+        g.fillRect(tx - 6, y - 5, 12, 6);
+        pxPoly(g, [[tx - 5, y - 5], [tx + 5, y - 5], [tx, y - 5 - flameLen]], pal.glow);
+        pxPoly(g, [[tx - 2, y - 5], [tx + 2, y - 5], [tx, y - 5 - Math.round(flameLen * 0.6)]], '#ffffff');
+      }
+    }
+
+    // Armored hull body + recessed side armor sponsons
+    g.fillStyle = pal.outer;
+    g.fillRect(x - 2, y - 2, w + 4, h + 4);
+    g.fillStyle = deck.destroyed ? '#161e2e' : pal.body;
+    g.fillRect(x, y, w, h);
+
+    // Side rails & gun sponsons
+    g.fillStyle = deck.destroyed ? '#273244' : pal.trim;
+    g.fillRect(x, y + 2, 6, h - 4);
+    g.fillRect(x + w - 6, y + 2, 6, h - 4);
+    const bayCount = deck.variant === 'citadel' ? 4 : 3;
+    for (let i = 0; i < bayCount; i++) {
+      const by = Math.round(y + 10 + (i / Math.max(1, bayCount - 1)) * (h - 32));
+      g.fillStyle = pal.outer;
+      g.fillRect(x - 8, by, 9, 18);
+      g.fillRect(x + w - 1, by, 9, 18);
+      g.fillStyle = deck.destroyed ? '#273244' : pal.trim;
+      g.fillRect(x - 7, by + 1, 7, 16);
+      g.fillRect(x + w, by + 1, 7, 16);
+      if (!deck.destroyed) {
+        g.fillStyle = pal.accent;
+        g.fillRect(x - 4, by + 5, 2, 8);
+        g.fillRect(x + w + 2, by + 5, 2, 8);
+      }
+    }
+
+    // Panel seam lines
+    g.fillStyle = 'rgba(0,0,0,0.32)';
+    for (let sy = y + 14; sy < y + h - 8; sy += 16) {
+      g.fillRect(x + 6, sy, w - 12, 1);
+    }
+
+    // Variant deck surface markings
+    if (!deck.destroyed) {
+      if (deck.variant === 'carrier') {
+        g.fillStyle = pal.accent;
+        for (let dy = y + 8; dy < y + h - 12; dy += 16) {
+          g.fillRect(cx - 2, dy, 4, 9);
+        }
+        // Starboard bridge island
+        g.fillStyle = pal.outer;
+        g.fillRect(x + w - 14, y + Math.round(h * 0.25), 11, 28);
+        g.fillStyle = '#475569';
+        g.fillRect(x + w - 13, y + Math.round(h * 0.25) + 1, 9, 26);
+        g.fillStyle = '#38bdf8';
+        g.fillRect(x + w - 11, y + Math.round(h * 0.25) + 5, 5, 3);
+      } else if (deck.variant === 'barge') {
+        g.fillStyle = pal.accent;
+        g.fillRect(x + Math.round(w * 0.3), y + 4, 3, h - 8);
+        g.fillRect(x + Math.round(w * 0.7) - 3, y + 4, 3, h - 8);
+        g.fillStyle = '#1e293b';
+        for (let dy = y + 18; dy < y + h - 12; dy += 28) {
+          g.fillRect(x + 4, dy, w - 8, 4);
+        }
+      } else {
+        g.fillStyle = pal.accent;
+        for (let dy = y + 10; dy < y + h - 10; dy += 20) {
+          g.fillRect(x + 7, dy, w - 14, 2);
+        }
+        g.fillStyle = pal.glow;
+        g.fillRect(cx - 3, y + 4, 6, h - 8);
+      }
+    }
+
+    // Charred scorch craters from destroyed turrets & fuel silos
+    for (const c of deck.craters) {
+      const cp = this.worldToBuf(deck.x + c.ox, deck.z + c.oz);
+      g.fillStyle = '#07090f';
+      this.fillPixelCircle(g, cp.x, cp.y, 11);
+      g.fillStyle = '#334155';
+      this.fillPixelCircle(g, cp.x, cp.y, 7);
+      const emberR = 3 + (Math.floor((deck.age + c.age) * 10) % 2);
+      g.fillStyle = '#f97316';
+      this.fillPixelCircle(g, cp.x, cp.y, emberR);
+      g.fillStyle = '#fef08a';
+      g.fillRect(cp.x - 1, cp.y - 1, 2, 2);
+    }
+
+    g.restore();
+  }
+
   private drawHazard(g: CanvasRenderingContext2D, h: CanvasHazardView): void {
     const p = this.worldToBuf(h.x, h.z);
     if (h.kind === 'asteroidWall') {
@@ -1878,6 +2027,50 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
         g.fillStyle = 'rgba(255,255,255,0.5)';
         this.fillPixelCircle(g, p.x, p.y, 12);
       }
+    } else if (h.kind === 'fuelSilo') {
+      // Chunky volatile crimson fuel tank with hazard stripes & blinking beacon
+      const blink = Math.floor(h.age * 14) % 2 === 0;
+      if (h.hp < h.maxHp || blink) {
+        g.strokeStyle = h.hp < h.maxHp ? '#fef08a' : 'rgba(239, 68, 68, 0.55)';
+        g.lineWidth = h.hp < h.maxHp ? 2 : 1;
+        g.beginPath();
+        g.arc(p.x, p.y, 15 + (blink ? 2 : 0), 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.fillStyle = '#08091a';
+      this.fillPixelCircle(g, p.x, p.y, 12);
+      g.fillStyle = h.hitFlash > 0 ? '#ffffff' : '#dc2626';
+      this.fillPixelCircle(g, p.x, p.y, 10);
+      // Yellow-black caution band
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 9, p.y - 2, 18, 4);
+      g.fillStyle = '#0f172a';
+      g.fillRect(p.x - 6, p.y - 2, 3, 4);
+      g.fillRect(p.x + 1, p.y - 2, 3, 4);
+      // Metallic top rim & blinking blast beacon
+      g.fillStyle = '#334155';
+      g.fillRect(p.x - 5, p.y - 7, 10, 4);
+      g.fillStyle = blink ? '#fef08a' : '#f97316';
+      g.fillRect(p.x - 2, p.y - 10, 4, 4);
+    } else if (h.kind === 'supplyCrate') {
+      // Beveled industrial steel & gold supply container
+      g.fillStyle = '#08091a';
+      g.fillRect(p.x - 11, p.y - 11, 22, 22);
+      g.fillStyle = h.hitFlash > 0 ? '#ffffff' : '#475569';
+      g.fillRect(p.x - 9, p.y - 9, 18, 18);
+      // Gold corner frame ribs & cross-straps
+      g.fillStyle = '#facc15';
+      g.fillRect(p.x - 9, p.y - 9, 18, 3);
+      g.fillRect(p.x - 9, p.y + 6, 18, 3);
+      g.fillRect(p.x - 9, p.y - 9, 3, 18);
+      g.fillRect(p.x + 6, p.y - 9, 3, 18);
+      g.fillRect(p.x - 2, p.y - 9, 4, 18);
+      g.fillRect(p.x - 9, p.y - 2, 18, 4);
+      // Center golden star emblem & bright specular highlight
+      g.fillStyle = '#fef9c3';
+      g.fillRect(p.x - 2, p.y - 2, 4, 4);
+      g.fillStyle = '#fde047';
+      g.fillRect(p.x - 8, p.y - 8, 2, 2);
     } else if (h.kind === 'laserGate') {
       const pL = this.worldToBuf(h.x - h.width * 0.5, h.z);
       const pR = this.worldToBuf(h.x + h.width * 0.5, h.z);
@@ -2574,7 +2767,11 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
       const p = this.worldToBuf(pt.x, pt.z);
       const ratio = Math.max(0, pt.life / Math.max(0.01, pt.maxLife));
       const r = Math.max(3, Math.round(pt.size * (0.8 + (1 - ratio) * 0.8) * 9));
-      g.fillStyle = `rgba(24, 24, 38, ${ratio * 0.6})`;
+      if (pt.color === '#cbd5e1') {
+        g.fillStyle = `rgba(226, 232, 240, ${ratio * 0.55})`;
+      } else {
+        g.fillStyle = `rgba(24, 24, 38, ${ratio * 0.65})`;
+      }
       this.fillPixelCircle(g, p.x, p.y, r);
     }
 
@@ -2600,10 +2797,16 @@ export class PixelArtRenderer implements ICanvasStyleRenderer {
         g.drawImage(sp, Math.round(p.x - sz / 2), Math.round(p.y - sz / 2), sz, sz);
       } else if (pt.kind === 'debris') {
         const sz = Math.max(2, Math.round(pt.size * 5));
+        const left = p.x - Math.round(sz / 2);
+        const top = p.y - Math.round(sz / 2);
         g.fillStyle = '#08091a';
-        g.fillRect(p.x - Math.round(sz / 2) - 1, p.y - Math.round(sz / 2) - 1, sz + 2, sz + 2);
+        g.fillRect(left - 1, top - 1, sz + 2, sz + 2);
         g.fillStyle = pt.color;
-        g.fillRect(p.x - Math.round(sz / 2), p.y - Math.round(sz / 2), sz, sz);
+        g.fillRect(left, top, sz, sz);
+        if (ratio > 0.35) {
+          g.fillStyle = '#fef08a';
+          g.fillRect(left, top, 1, 1);
+        }
       } else {
         g.fillStyle = pt.color;
         g.fillRect(p.x - 1, p.y - 1, 2, 2);

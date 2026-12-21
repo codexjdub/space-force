@@ -11,7 +11,8 @@ export type RadioCalloutId =
   | 'bomb'
   | 'overdrive'
   | 'allRescued'
-  | 'victory';
+  | 'victory'
+  | 'dreadnought';
 
 const RADIO_CALLOUTS: Record<RadioCalloutId, { text: string; priority: 'high' | 'normal' }> = {
   launch: { text: 'All systems online.', priority: 'normal' },
@@ -25,6 +26,7 @@ const RADIO_CALLOUTS: Record<RadioCalloutId, { text: string; priority: 'high' | 
   overdrive: { text: 'Overdrive engaged.', priority: 'normal' },
   allRescued: { text: 'All crew rescued.', priority: 'high' },
   victory: { text: 'Sector secured.', priority: 'high' },
+  dreadnought: { text: 'Capital warship below. Destroy its turrets.', priority: 'high' },
 };
 
 export class SoundEngine {
@@ -431,6 +433,39 @@ export class SoundEngine {
     this.playNoiseBurst(dur, vol, cutoff);
     this.synthTone(size === 'boss' ? 105 : 145, 'sine', dur * 0.85, vol * 1.05, now, 24);
     this.synthTone(size === 'boss' ? 185 : 230, 'triangle', dur * 0.28, vol * 0.42, now, 48, 700);
+  }
+
+  public playChainBlast(chainDepth = 0): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const d = Math.min(5, Math.max(0, chainDepth));
+    const pitchBoost = 1 + d * 0.14;
+    const vol = Math.min(0.28, 0.19 + d * 0.018);
+    if (this.isRetro()) {
+      this.playNoiseBurst(0.05, vol, 4400);
+      this.playNoiseBurst(0.46, vol * 0.95, 1650 * pitchBoost);
+      this.synthTone(240 * pitchBoost, 'square', 0.34, vol * 0.55, now, 34, 1050);
+      this.synthTone(160 * pitchBoost, 'triangle', 0.42, vol * 0.65, now, 28);
+      return;
+    }
+    this.playNoiseBurst(0.05, vol, 3600);
+    this.playNoiseBurst(0.5, vol, 760 * pitchBoost);
+    this.synthTone(165 * pitchBoost, 'sine', 0.48, vol * 1.05, now, 22);
+    this.synthTone(320 * pitchBoost, 'triangle', 0.16, vol * 0.42, now, 62, 1100);
+  }
+
+  public playCrateBreak(): void {
+    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this.isRetro()) {
+      this.playNoiseBurst(0.08, 0.075, 2200);
+      this.synthTone(784, 'square', 0.06, 0.045, now + 0.02, 784, 3400);
+      this.synthTone(1046.5, 'square', 0.085, 0.048, now + 0.075, 1046.5, 3600);
+      return;
+    }
+    this.playNoiseBurst(0.08, 0.07, 1800);
+    this.synthTone(659.25, 'triangle', 0.07, 0.055, now + 0.015, 880);
+    this.synthTone(1174.66, 'sine', 0.12, 0.055, now + 0.065, 1318.5);
   }
 
   private playNoiseBurst(duration: number, gainVal: number, cutoff: number): void {
